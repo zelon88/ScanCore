@@ -2876,9 +2876,15 @@ if ($PerformScan) {
   // / Start the scanner!
   list($ScanComplete, $DirCount, $FileCount, $Infected, $Suspicious) = fileScan($PathToScan, $Defs, $DefData, $MemoryLimit, $ChunkSize, $Recursion, $DefsLongestSignature, 0);
   if (!$ScanComplete) processOutput('Cannot not complete requested scan!', 'error', 10, TRUE, TRUE, TRUE);
-  else processOutput('Scanned '.$FileCount.' files in '.$DirCount.' folders and found '.$Infected.' potentially infected items.', 'log', 0, TRUE, TRUE, FALSE);
-  // / The suspicious tally is a separate line, so the scan summary above never changes.
-  if ($ReportSuspicious) processOutput('Flagged '.countWithNoun($Suspicious, 'file', 'files').' as suspicious.', 'log', 0, TRUE, TRUE, FALSE);
-  // / The classification tally is a separate line, so the scan summary above never changes.
-  if ($ClassifiersLoaded) processOutput('Classified '.countWithNoun($HandlerFileCount, 'file', 'files').' that may contain file or URL handlers and '.countWithNoun($CodeFileCount, 'file', 'files').' that may contain executable code.', 'log', 0, TRUE, TRUE, FALSE); }
+  else {
+    // / One finding per line, & each line is one complete sentence.
+    // / The order runs from what was looked at, through what was merely noticed, to the
+    // / verdict. The infected count is last because it is the answer, & an answer that
+    // / opens the summary is read before the reader knows what was scanned.
+    processOutput('Scanned '.countWithNoun($FileCount, 'file', 'files').' in '.countWithNoun($DirCount, 'folder', 'folders').'.', 'log', 0, TRUE, TRUE, FALSE);
+    if ($ClassifiersLoaded) {
+      processOutput('Found '.countWithNoun($HandlerFileCount, 'file', 'files').' that may contain file or URL handlers.', 'log', 0, TRUE, TRUE, FALSE);
+      processOutput('Found '.countWithNoun($CodeFileCount, 'file', 'files').' that may contain executable code.', 'log', 0, TRUE, TRUE, FALSE); }
+    if ($ReportSuspicious) processOutput('Found '.countWithNoun($Suspicious, 'suspicious file', 'suspicious files').'.', 'log', 0, TRUE, TRUE, FALSE);
+    processOutput('Found '.countWithNoun($Infected, 'infected file', 'infected files').'.', 'log', 0, TRUE, TRUE, FALSE); } }
 // / -----------------------------------------------------------------------------------

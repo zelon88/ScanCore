@@ -64,6 +64,25 @@ Definition build policy
 - Added a maximum repeated byte run of 6, as a second guard on the same problem.
 - Both limits live in Policy/limits.txt & every refusal names the measured value.
 
+Scan summary
+
+- The summary is now one finding per line, each a complete sentence, rather than
+  three lines that each carried two counts.
+      Scanned 12 files in 1 folder.
+      Found 5 files that may contain file or URL handlers.
+      Found 5 files that may contain executable code.
+      Found 3 suspicious files.
+      Found 2 infected files.
+- The infected count moved from the opening line to the last one. It is the answer,
+  & an answer that opens the summary is read before the reader knows what was
+  scanned. The order now runs from what was looked at, through what was merely
+  noticed, to the verdict.
+- Every count agrees with its noun, so a summary never reads 1 files or 0 folder.
+- This replaces the sentence that earlier versions kept byte identical. Nothing in
+  HRConvert2 reads it: the test there is for the string "Infected: " with a colon,
+  which appears only on a detection line & never in the summary. Verified against a
+  clean scan & an infected one.
+
 Packed hash index
 
 - A hash held in a PHP array costs far more than the hash itself, because the array
