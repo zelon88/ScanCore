@@ -1,104 +1,33 @@
 <?php
 // / -----------------------------------------------------------------------------------
-// / COPYRIGHT INFORMATION ...
+// / Copyright Information ...
 // / ScanCore, Copyright on 3/31/2024 by Justin Grimes, www.github.com/zelon88
 // /
-// / LICENSE INFORMATION ...
+// / License Information ...
 // / This project is protected by the GNU GPLv3 Open-Source license.
 // / BSD or MIT licensing is available. Reach out to @zelon88 for more information.
 // / https://www.gnu.org/licenses/gpl-3.0.html
 // /
-// / APPLICATION INFORMATION ...
+// / Application Information ...
 // / This application is designed to scan files & folders for viruses.
 // /
-// / FILE INFORMATION ...
-// / v1.9.
-// / This file contains the core logic of the ScanCore application.
+// / File Information ...
+// / v2.0.0.
+// / ScanCore Core.
+// / This file contains the core logic of the application.
+// / Run  php ScanCore.php -help  to see every switch this file accepts.
+// / Documentation/ABOUT_COMMAND_LINE_ARGUMENTS.txt says what each switch does & what it falls back to.
+// / Documentation/ABOUT_REPORTS.txt says what a caller may read from the output & from the exit status.
 // /
-// / HARDWARE REQUIREMENTS ...
+// / Hardware Requirements ...
 // / This application requires at least a Raspberry Pi Model B+ or greater.
 // / This application will run on just about any x86 or x64 computer.
 // /
-// / DEPENDENCY REQUIREMENTS ...
-// / This application should run on Linux or Windows systems with PHP 8.0 (or later).
-// / Git is preferred for performing automatic update operations, but not required.
-// /
-// / VALID SWITCHES / ARGUMENTS / USAGE ...
-// / Quick Start Example:
-// /  C:\Path-To-PHP-Binary.exe C:\Path-To-ScanCore.php C:\Path-To-Scan\ -m [integer] -c [integer] -v -d
-// /
-// / Start by opening a command-prompt.
-// / Type the absolute path to a portable PHP 8.0+ binary. Don't press enter just yet.
-// / Now type the absolute path to this PHP file as the only argument for the PHP binary.
-// / Everything after the path to this script will be passed to this file as an argument.
-// / The first Argument Must be a valid absolute path to the file or folder being scanned.
-// / Optional arguments can be specified after the scan path. Separate them with spaces.
-// /
-// / Required Arguments Include:
-// /
-// /   File or folder to scan:                 /path/to/scan
-// /
-// / Optional Arguments Include:
-// /
-// /   Show version information:               -version
-// /                                           -ver
-// /
-// /   Show help information:                  -help
-// /                                           -h
-// /
-// /   Force recursion:                        -recursion
-// /                                           -r
-// /
-// /   Force no recursion:                     -norecursion
-// /                                           -nr
-// /
-// /   Specify memory limit (in bytes):        -memorylimit ####
-// /                                           -m ####
-// /
-// /   Specify chunk size (in bytes):          -chunksize ####
-// /                                           -c ####
-// /
-// /   Enable "debug" mode (more logging):     -debug
-// /                                           -d
-// /
-// /   Enable "verbose" mode (more console):   -verbose
-// /                                           -v
-// /
-// /   Force a specific report file:           -reportfile /path/to/file
-// /                                           -rf path/to/file
-// /                                           -logfile /path/to/file
-// /                                           -lf path/to/file
-// /
-// /   Force a specific configuration file:    -configfile /path/to/file
-// /                                           -cf path/to/file
-// /
-// /   Force a specific definitions file:      -defsfile /path/to/file
-// /                                           -df path/to/file
-// /
-// /   Force maximum log size (in bytes):      -maxlogsize ###
-// /                                           -ml ###
-// /
-// /   Force maximum scan depth (in folders):  -maxdepth ###
-// /                                           -md ###
-// /
-// /   Follow symbolic links while scanning:   -followsymlinks
-// /                                           -fs
-// /
-// /   Perform definition update:              -updatedefinitions
-// /                                           -ud
-// /
-// /   Perform application update:             -updateapplication
-// /                                           -ua
-// /
-// / EXIT STATUS ...
-// / A status of 0 is returned when the requested operation completed.
-// / A status of 1 is returned when a fatal error stopped the requested operation.
-// / A clean scan & an infected scan both return 0, exactly as previous versions did.
-// /
-// / NAMING CONVENTIONS ...
-// / Upper case first letter variables are global in scope.
-// / Lower case first letter variables never leave the function that initialized them.
-// / The only documented exception is $argv, which PHP itself defines for us.
+// / Dependency Requirements ...
+// / This application requires PHP 8.0 or later, run from a command line on Linux or Windows.
+// / The zlib extension reads compressed container members & png chunks, which are reported as incomplete without it.
+// / An update uses Git, or downloads each file with PHP, or with cURL where PHP may not open a URL. None of them is needed to scan.
+// / The posix extension hands new files to the owner of the installation when ScanCore is run as root.
 // /
 // / <3 Open-Source
 // / -----------------------------------------------------------------------------------
@@ -124,8 +53,8 @@ function purgeSensitiveMemory(&...$variables) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to reset a narrow scope variable to a known value inside a loop body.
-// / Assigning NULL before the new value releases the previous value straight away.
-// / Nothing is purged here. The target is the caller's own variable, & the new value is a copy the caller still holds.
+// / Assigning NULL before the new value releases the value it held straight away.
+// / Nothing is purged here, because the target is the caller's own variable & the new value is a copy the caller still holds.
 function redeclare(&$targetVariable, $newValue = NULL) {
   // / Set variables.
   $VariableIsRedeclared = FALSE;
@@ -178,10 +107,12 @@ function normalizeSwitch($argument) {
 // / A string comparison ranks 24.2 below 7.6 & ranks 3.10 below 3.9, so we never use one.
 // / A leading v is stripped first because casting 'v3' to an integer yields 0.
 // / The supplied version passes when it is equal to or newer than the required version.
+// / Returns whether both versions could be read & whether the supplied version passes, in that order.
 function compareVersions($requiredVersion, $suppliedVersion) {
   // / Set variables.
   $VersionsCompared = $SuppliedIsAcceptable = FALSE;
   $requiredParts = $suppliedParts = array();
+  $partIndex = $partTop = 0;
   $requiredClean = strtolower(trim(sanitize($requiredVersion)));
   $suppliedClean = strtolower(trim(sanitize($suppliedVersion)));
   $requiredClean = ltrim($requiredClean, 'v');
@@ -195,7 +126,6 @@ function compareVersions($requiredVersion, $suppliedVersion) {
     while (count($requiredParts) < count($suppliedParts)) $requiredParts[] = '0';
     while (count($suppliedParts) < count($requiredParts)) $suppliedParts[] = '0';
     $SuppliedIsAcceptable = TRUE;
-    $partIndex = 0;
     $partTop = count($requiredParts);
     while ($partIndex < $partTop) {
       if (intval($suppliedParts[$partIndex]) > intval($requiredParts[$partIndex])) $partIndex = $partTop;
@@ -231,27 +161,64 @@ function resolvePath($path, $baseDirectory) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to verify that this installation can actually run before anything starts.
-// / Previous versions declared the installation verified without inspecting anything.
+// / A function to run one command in a shell, where the interpreter still has one.
+// / Returns whether the command was run & what it printed, in that order.
+// / Every program that ScanCore runs is run from here, & they are git, curl & the PHP binary itself.
+// / A caller escapes every value it places in the command.
+function runShellCommand($commandLine) {
+  // / Set variables.
+  $CommandRan = FALSE;
+  $CommandOutput = '';
+  $shellResult = NULL;
+  // / An interpreter with the shell switched off answers that no command was run, & nothing is attempted.
+  if (function_exists('shell_exec')) {
+    $shellResult = @shell_exec($commandLine);
+    $CommandRan = TRUE;
+    if (is_string($shellResult)) $CommandOutput = $shellResult; }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($shellResult, $commandLine);
+  return array($CommandRan, $CommandOutput); }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to put what a program printed onto one line.
+// / A report entry is one line, so every run of whitespace, line breaks included, becomes one space.
+function collapseToOneLine($printedText) {
+  // / Set variables.
+  $OneLine = trim(strval(preg_replace('/\s+/', ' ', strval($printedText))));
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($printedText);
+  return $OneLine; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to verify that this installation can run before anything starts.
+// / Returns the verification, the version of this core, the oldest configuration version it accepts & the fault, in that order.
 function verifyInstallation() {
-  global $Date, $Time, $Version, $InstallationVerified, $FileCount, $DirCount, $Infected, $Suspicious, $DetectionCount, $HandlerFileCount, $CodeFileCount, $IncompleteCount, $MemberContext, $EOL, $SEP, $RP, $CoreFile, $DefaultConfigFile, $LogAvailable, $LogBytesWritten, $VerificationFault;
-  // / Time related variables.
+  // / Set variables.
+  global $Date, $Version, $RequiredConfigVersion, $InstallationVerified, $FileCount, $DirCount, $Infected, $Suspicious, $HandlerFileCount, $CodeFileCount, $IncompleteCount, $MemberContext, $EOL, $SEP, $RP, $CoreFile, $DefaultConfigFile, $LogAvailable, $LogBytesWritten, $VerificationFault;
+  // / Set the date that names a rotated report file.
   $Date = date("m_d_y");
-  $Time = date("F j, Y, g:i a");
-  // / Application related variables.
-  $Version = 'v1.9';
+  // / Define what version of ScanCore this core file represents.
+  $Version = 'v2.0.0';
+  // / Define the oldest configuration file version that this core can accept.
+  // / This is only raised when a release adds or removes a configuration entry.
+  // / A release that changes no entries leaves this alone, so existing configuration files keep working.
+  // / Any configuration file version that is newer than the version listed below is considered acceptable.
+  $RequiredConfigVersion = 'v1.9';
+  // / Set the variables that describe the application & that count what a scan finds.
   $DefaultConfigFile = 'ScanCore_Config.php';
-  $FileCount = $DirCount = $Infected = $Suspicious = $DetectionCount = $LogBytesWritten = 0;
+  $CoreFile = 'ScanCore.php';
+  $FileCount = $DirCount = $Infected = $Suspicious = $LogBytesWritten = 0;
   $HandlerFileCount = $CodeFileCount = $IncompleteCount = 0;
   $MemberContext = '';
   $EOL = PHP_EOL;
   $SEP = DIRECTORY_SEPARATOR;
   $RP = realpath(dirname(__FILE__));
-  $CoreFile = 'ScanCore.php';
   $LogAvailable = TRUE;
   $InstallationVerified = TRUE;
   $VerificationFault = '';
-  $requiredFunctions = array('hash_file', 'hash_init', 'hash_update', 'hash_final', 'scandir', 'fopen', 'fread', 'file_put_contents', 'file_get_contents');
+  $requiredFunctions = array('hash', 'hash_file', 'hash_init', 'hash_update', 'hash_final', 'scandir', 'fopen', 'fread', 'file_put_contents', 'file_get_contents');
   // / Refuse to run anywhere except a command line, because there is no web interface here.
   if (PHP_SAPI !== 'cli') {
     $InstallationVerified = FALSE;
@@ -270,7 +237,7 @@ function verifyInstallation() {
     $VerificationFault = 'Cannot resolve the ScanCore installation directory'; }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
   purgeSensitiveMemory($requiredFunctions, $requiredFunction);
-  return array($InstallationVerified, $Version, $VerificationFault); }
+  return array($InstallationVerified, $Version, $RequiredConfigVersion, $VerificationFault); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
@@ -279,8 +246,8 @@ function verifyInstallation() {
 // / Faults are collected rather than logged because logging is not available this early.
 // / The type may be boolean, string, integer, array or list.
 function applyConfigFallback(&$setting, $defaultValue, $settingName, $settingType) {
-  global $ConfigFaults;
   // / Set variables.
+  global $ConfigFaults;
   $SettingAccepted = TRUE;
   // / Detect a setting that was never defined by the configuration file at all.
   if (!isset($setting)) $SettingAccepted = FALSE;
@@ -288,9 +255,7 @@ function applyConfigFallback(&$setting, $defaultValue, $settingName, $settingTyp
     if ($settingType === 'boolean' && !is_bool($setting)) $SettingAccepted = FALSE;
     if ($settingType === 'string' && (!is_string($setting) or $setting === '')) $SettingAccepted = FALSE;
     if ($settingType === 'array' && (!is_array($setting) or count($setting) === 0)) $SettingAccepted = FALSE;
-    // / A list differs from an array in that an empty list is a real answer, not a mistake.
-    // / Naming no classifiers means wanting none of them, which is not the same as
-    // / forgetting to name any, so an empty list is accepted exactly as it was written.
+    // / An empty list is a real answer & is accepted as it was written, where an empty array is not.
     if ($settingType === 'list' && !is_array($setting)) $SettingAccepted = FALSE;
     if ($settingType === 'integer' && (!is_numeric($setting) or intval($setting) < 1)) $SettingAccepted = FALSE; }
   // / Fall back to the hardcoded default & record why, so the administrator can see it.
@@ -304,73 +269,100 @@ function applyConfigFallback(&$setting, $defaultValue, $settingName, $settingTyp
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to load a specified configuration file.
-// / If neither the -configfile nor the -cf argument is set, ScanCore_Config.php is used.
-// / If neither the -defsfile nor the -df argument is set, the configured file is used.
-// / The core version & the arguments arrive as arguments & are never pulled back out of global scope.
-function loadConfig($coreVersion, $argumentList) {
-  global $ConfigFilePath, $RP, $SEP, $EOL, $ConfigFile, $ScanLoc, $DefsFile, $ConfigVersion, $ConfigLoaded, $DefsExist, $ReportFile, $ReportDir, $ReportFileName, $RequiredDirs, $InstallDir, $MaxLogSize, $MemoryLimit, $ChunkSize, $DefaultMemoryLimit, $DefaultChunkSize, $DefaultMaxLogSize, $DefinitionRepositoryName, $DefinitionUpdates, $DefinitionUpdateDomain, $DefinitionUpdateURL, $DefInstallDir, $DefGitDir, $ApplicationRepositoryName, $ApplicationUpdates, $ApplicationUpdateDomain, $ApplicationUpdateURL, $AppInstallDir, $AppGitDir, $DefinitionsUpdateSubscriptions, $DefsFileName, $Verbose, $Debug, $UpdateMethod, $DefinitionBranchName, $ApplicationBranchName, $ApplicationUpdateSubscriptions, $VersionsMatch, $ConfigFaults, $MaxScanDepth, $FollowSymlinks, $ConnectionTimeout, $MinimumDataSignatureLength, $ClassifyContent, $ClassifierFileName, $ClassifierFile, $MinimumLanguageSignatures, $EnabledClassifiers, $InspectArchivedContent, $MaxArchiveEntries, $MaxArchiveEntrySize, $MaxArchiveTotalSize, $MaxArchiveCompressionRatio, $ReportSuspicious, $PreserveOwnership, $OwnerUser, $OwnerGroup, $FilePermissions, $DirectoryPermissions, $UseHashIndex, $HashIndexThreshold, $InspectImages, $MaxImagePixels, $MaxImageChunkSize, $MaxArchiveDepth;
+// / A function to find a switch among the arguments before the arguments are parsed in full.
+// / The configuration file, the definitions file & the report file must each be known before anything is loaded or logged.
+// / Returns whether the switch was supplied & the value that followed it, in that order.
+// / The value is an empty string where nothing followed the switch.
+function findSwitch($argumentList, $switchNames) {
   // / Set variables.
+  $SwitchSupplied = FALSE;
+  $SwitchValue = '';
+  $argumentKey = 0;
+  $argumentText = '';
+  foreach ($argumentList as $argumentKey => $argumentText) if (in_array(normalizeSwitch($argumentText), $switchNames, TRUE)) {
+    $SwitchSupplied = TRUE;
+    $SwitchValue = isset($argumentList[$argumentKey + 1]) ? strval(sanitize($argumentList[$argumentKey + 1])) : ''; }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($argumentKey, $argumentText, $argumentList, $switchNames);
+  return array($SwitchSupplied, $SwitchValue); }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to load the configuration file & settle the files that depend on it.
+// / ScanCore_Config.php is loaded unless the -configfile argument names another file.
+// / The configured definitions file is used unless the -defsfile argument names another file.
+// / The configured report file is used unless the -reportfile argument names another file.
+// / A configuration file that the interpreter cannot parse is refused, & what the interpreter said about it is kept for the error.
+// / Returns whether the file loaded, whether the definitions file exists, the path of the file & whether its version is acceptable, in that order.
+function loadConfig($requiredConfigVersion, $argumentList) {
+  // / Set variables.
+  global $ConfigFilePath, $RP, $SEP, $EOL, $ConfigFile, $ScanLoc, $DefsFile, $ConfigVersion, $ConfigLoaded, $DefsExist, $ReportFile, $ReportDir, $ReportFileName, $RequiredDirs, $InstallDir, $MaxLogSize, $MemoryLimit, $ChunkSize, $DefaultMemoryLimit, $DefaultChunkSize, $DefaultMaxLogSize, $DefinitionRepositoryName, $DefinitionUpdates, $DefinitionUpdateDomain, $DefinitionUpdateURL, $DefInstallDir, $DefGitDir, $ApplicationRepositoryName, $ApplicationUpdates, $ApplicationUpdateDomain, $ApplicationUpdateURL, $AppInstallDir, $AppGitDir, $DefinitionsUpdateSubscriptions, $DefsFileName, $Verbose, $Debug, $UpdateMethod, $DefinitionBranchName, $ApplicationBranchName, $ApplicationUpdateSubscriptions, $VersionsMatch, $ConfigFaults, $MaxScanDepth, $FollowSymlinks, $ConnectionTimeout, $MinimumDataSignatureLength, $ClassifyContent, $ClassifierFileName, $ClassifierFile, $MinimumLanguageSignatures, $EnabledClassifiers, $InspectArchivedContent, $MaxArchiveEntries, $MaxArchiveEntrySize, $MaxArchiveTotalSize, $MaxArchiveCompressionRatio, $ReportSuspicious, $PreserveOwnership, $OwnerUser, $OwnerGroup, $FilePermissions, $DirectoryPermissions, $UseHashIndex, $HashIndexThreshold, $InspectImages, $MaxImagePixels, $MaxImageChunkSize, $MaxArchiveDepth, $DefaultConfigFile, $ConfigLoadFault;
   $ConfigLoaded = $DefsExist = $VersionsMatch = FALSE;
   $ConfigFaults = array();
-  $ConfigFile = 'ScanCore_Config.php';
+  $ConfigLoadFault = '';
+  $ConfigFile = $DefaultConfigFile;
   $ConfigFilePath = $RP.$SEP.$ConfigFile;
-  $requireResult = FALSE;
-  $overrideDefsFile = '';
-  $createBlankDefs = FALSE;
-  // / Initialize an empty array if no arguments are set.
+  $requireResult = $switchSupplied = FALSE;
+  $switchValue = '';
+  $configFault = NULL;
   if (!is_array($argumentList)) $argumentList = array();
-  // / Briefly iterate the arguments just to see if a special configuration file is wanted.
-  foreach ($argumentList as $configKey => $configArg) if (normalizeSwitch($configArg) === '-configfile' or normalizeSwitch($configArg) === '-cf') {
-    if (isset($argumentList[$configKey + 1])) $ConfigFilePath = resolvePath(sanitize($argumentList[$configKey + 1]), $RP);
-    else $ConfigFaults[] = 'The -configfile argument was supplied without a path, using the default instead.'; }
+  list($switchSupplied, $switchValue) = findSwitch($argumentList, array('-configfile', '-cf'));
+  if ($switchSupplied && $switchValue !== '') $ConfigFilePath = resolvePath($switchValue, $RP);
+  if ($switchSupplied && $switchValue === '') $ConfigFaults[] = 'The -configfile argument was supplied without a path, using the default instead.';
   // / Load the configuration file located at $ConfigFilePath.
-  if (file_exists($ConfigFilePath) && !is_dir($ConfigFilePath)) {
-    $requireResult = require_once ($ConfigFilePath);
-    if ($requireResult !== FALSE) $ConfigLoaded = TRUE; }
+  if (!file_exists($ConfigFilePath) or is_dir($ConfigFilePath)) $ConfigLoadFault = 'The file does not exist.';
+  else {
+    try { $requireResult = require_once ($ConfigFilePath); }
+    catch (Throwable $configFault) {
+      $requireResult = FALSE;
+      $ConfigLoadFault = 'The interpreter said:  '.$configFault->getMessage().' on line '.$configFault->getLine().'.'; }
+    if ($requireResult !== FALSE) $ConfigLoaded = TRUE;
+    if ($requireResult === FALSE && $ConfigLoadFault === '') $ConfigLoadFault = 'The file returned FALSE.'; }
   // / Record the configuration file that actually loaded so later functions can find it.
   if ($ConfigLoaded) $ConfigFile = $ConfigFilePath;
   // / Validate every configuration entry & fall back to a working default when needed.
-  if ($ConfigLoaded) list($VersionsMatch) = validateConfig($coreVersion);
-  // / Briefly iterate the arguments to see if a special definitions file is wanted.
-  foreach ($argumentList as $defsKey => $defsArg) if (normalizeSwitch($defsArg) === '-defsfile' or normalizeSwitch($defsArg) === '-df') {
-    if (isset($argumentList[$defsKey + 1])) $overrideDefsFile = resolvePath(sanitize($argumentList[$defsKey + 1]), $RP);
-    else $ConfigFaults[] = 'The -defsfile argument was supplied without a path, using the configured file instead.'; }
-  if ($overrideDefsFile !== '') $DefsFile = $overrideDefsFile;
+  if ($ConfigLoaded) list($VersionsMatch) = validateConfig($requiredConfigVersion);
+  list($switchSupplied, $switchValue) = findSwitch($argumentList, array('-defsfile', '-df'));
+  if ($switchSupplied && $switchValue !== '') $DefsFile = resolvePath($switchValue, $RP);
+  if ($switchSupplied && $switchValue === '') $ConfigFaults[] = 'The -defsfile argument was supplied without a path, using the configured file instead.';
+  // / The report file is settled before anything is logged, so nothing is written to a report the caller did not name.
+  list($switchSupplied, $switchValue) = findSwitch($argumentList, array('-reportfile', '-rf', '-logfile', '-lf'));
+  if ($ConfigLoaded && $switchSupplied && $switchValue !== '') $ReportFile = resolvePath($switchValue, $ReportDir);
   // / Create a blank definitions file when an update was requested against a missing one.
-  foreach ($argumentList as $updateKey => $updateArg) if (normalizeSwitch($updateArg) === '-updatedefinitions' or normalizeSwitch($updateArg) === '-ud') $createBlankDefs = TRUE;
-  if ($createBlankDefs && is_string($DefsFile) && $DefsFile !== '' && !file_exists($DefsFile)) @file_put_contents($DefsFile, '');
-  // / Check whether the definitions file is present & readable.
+  list($switchSupplied, $switchValue) = findSwitch($argumentList, array('-updatedefinitions', '-ud'));
+  if ($switchSupplied && is_string($DefsFile) && $DefsFile !== '' && !file_exists($DefsFile)) @file_put_contents($DefsFile, '');
+  // / Check whether the definitions file is present.
   if (is_string($DefsFile) && $DefsFile !== '') if (file_exists($DefsFile) && !is_dir($DefsFile)) $DefsExist = TRUE;
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($configKey, $configArg, $defsKey, $defsArg, $updateKey, $updateArg, $requireResult, $overrideDefsFile, $createBlankDefs, $coreVersion, $argumentList);
+  purgeSensitiveMemory($requireResult, $switchSupplied, $switchValue, $configFault, $requiredConfigVersion, $argumentList);
   return array($ConfigLoaded, $DefsExist, $ConfigFilePath, $VersionsMatch); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to validate configuration entries & derive the paths that depend on them.
 // / The configuration file is a minimum match, so a newer configuration is acceptable.
-// / A configuration that is older than the core is refused, because settings may be absent.
-function validateConfig($coreVersion) {
-  global $RP, $SEP, $ConfigVersion, $ScanLoc, $DefsFile, $DefsFileName, $ReportFile, $ReportDir, $ReportFileName, $RequiredDirs, $InstallDir, $MaxLogSize, $MemoryLimit, $ChunkSize, $DefaultMemoryLimit, $DefaultChunkSize, $DefaultMaxLogSize, $DefinitionRepositoryName, $DefinitionUpdates, $DefinitionUpdateDomain, $DefinitionUpdateURL, $DefInstallDir, $DefGitDir, $ApplicationRepositoryName, $ApplicationUpdates, $ApplicationUpdateDomain, $ApplicationUpdateURL, $AppInstallDir, $AppGitDir, $DefinitionsUpdateSubscriptions, $Verbose, $Debug, $UpdateMethod, $DefinitionBranchName, $ApplicationBranchName, $ApplicationUpdateSubscriptions, $ConfigFaults, $MaxScanDepth, $FollowSymlinks, $ConnectionTimeout, $MinimumDataSignatureLength, $ClassifyContent, $ClassifierFileName, $ClassifierFile, $MinimumLanguageSignatures, $EnabledClassifiers, $InspectArchivedContent, $MaxArchiveEntries, $MaxArchiveEntrySize, $MaxArchiveTotalSize, $MaxArchiveCompressionRatio, $ReportSuspicious, $PreserveOwnership, $OwnerUser, $OwnerGroup, $FilePermissions, $DirectoryPermissions, $UseHashIndex, $HashIndexThreshold, $InspectImages, $MaxImagePixels, $MaxImageChunkSize, $MaxArchiveDepth;
+// / A configuration that is older than this core requires is refused, because entries may be absent.
+function validateConfig($requiredConfigVersion) {
   // / Set variables.
+  global $RP, $SEP, $ConfigVersion, $ScanLoc, $DefsFile, $DefsFileName, $ReportFile, $ReportDir, $ReportFileName, $RequiredDirs, $InstallDir, $MaxLogSize, $MemoryLimit, $ChunkSize, $DefaultMemoryLimit, $DefaultChunkSize, $DefaultMaxLogSize, $DefinitionRepositoryName, $DefinitionUpdates, $DefinitionUpdateDomain, $DefinitionUpdateURL, $DefInstallDir, $DefGitDir, $ApplicationRepositoryName, $ApplicationUpdates, $ApplicationUpdateDomain, $ApplicationUpdateURL, $AppInstallDir, $AppGitDir, $DefinitionsUpdateSubscriptions, $Verbose, $Debug, $UpdateMethod, $DefinitionBranchName, $ApplicationBranchName, $ApplicationUpdateSubscriptions, $ConfigFaults, $MaxScanDepth, $FollowSymlinks, $ConnectionTimeout, $MinimumDataSignatureLength, $ClassifyContent, $ClassifierFileName, $ClassifierFile, $MinimumLanguageSignatures, $EnabledClassifiers, $InspectArchivedContent, $MaxArchiveEntries, $MaxArchiveEntrySize, $MaxArchiveTotalSize, $MaxArchiveCompressionRatio, $ReportSuspicious, $PreserveOwnership, $OwnerUser, $OwnerGroup, $FilePermissions, $DirectoryPermissions, $UseHashIndex, $HashIndexThreshold, $InspectImages, $MaxImagePixels, $MaxImageChunkSize, $MaxArchiveDepth, $CoreFile;
   $VersionsMatch = $versionsCompared = FALSE;
-  // / Compare the configuration version numerically against the core version.
-  list($versionsCompared, $VersionsMatch) = compareVersions($coreVersion, isset($ConfigVersion) ? $ConfigVersion : '');
-  if (!$versionsCompared) $ConfigFaults[] = 'The configuration file reports no parseable version number.';
+  // / Compare the configuration version numerically against the oldest version this core accepts.
+  list($versionsCompared, $VersionsMatch) = compareVersions($requiredConfigVersion, isset($ConfigVersion) ? $ConfigVersion : '');
+  // / A version that could not be compared is not acceptable, & error 4 says what the file reported.
+  if (!$versionsCompared) $VersionsMatch = FALSE;
   // / Validate the entries that control update behaviour.
   applyConfigFallback($ApplicationUpdates, TRUE, 'ApplicationUpdates', 'boolean');
   applyConfigFallback($ApplicationUpdateURL, 'https://github.com/zelon88/ScanCore', 'ApplicationUpdateURL', 'string');
   applyConfigFallback($ApplicationUpdateDomain, 'github.com', 'ApplicationUpdateDomain', 'string');
   applyConfigFallback($ApplicationRepositoryName, 'ScanCore', 'ApplicationRepositoryName', 'string');
   applyConfigFallback($ApplicationBranchName, 'master', 'ApplicationBranchName', 'string');
-  applyConfigFallback($ApplicationUpdateSubscriptions, array('README.md', 'ScanCore.php', 'ScanCore_Config.php', 'index.html', 'ScanCore_Classifiers.def', 'Documentation/CHANGELOG.txt', 'Documentation/ERROR_DESCRIPTIONS.txt', 'Documentation/DEVELOPMENT_NOTES.txt', 'Documentation/index.html'), 'ApplicationUpdateSubscriptions', 'array');
+  applyConfigFallback($ApplicationUpdateSubscriptions, array('README.md', 'LICENSE', 'index.html', 'ScanCore.php', 'ScanCore_Config.php', 'ScanCore_Classifiers.def', 'Documentation/index.html', 'Documentation/CHANGELOG.txt', 'Documentation/ERROR_DESCRIPTIONS.txt', 'Documentation/DEVELOPMENT_NOTES.txt', 'Documentation/ABOUT_COMMAND_LINE_ARGUMENTS.txt', 'Documentation/ABOUT_REPORTS.txt', 'Documentation/ABOUT_SCANNING.txt', 'Documentation/ABOUT_QUALITY_CONTROL.txt', 'Documentation/SECURITY.md', 'Documentation/SECURITY.txt', 'Documentation/Build/index.html', 'Documentation/Build/scancore-check-cli.php', 'Documentation/Build/scancore-test-cli.php', 'Documentation/Logos/index.html', 'Documentation/Logos/ScanCore_banner.png', 'Documentation/Logos/ScanCore_square.png'), 'ApplicationUpdateSubscriptions', 'array');
   applyConfigFallback($DefinitionUpdates, TRUE, 'DefinitionUpdates', 'boolean');
   applyConfigFallback($DefinitionUpdateURL, 'https://github.com/zelon88/ScanCore_Definitions', 'DefinitionUpdateURL', 'string');
   applyConfigFallback($DefinitionUpdateDomain, 'github.com', 'DefinitionUpdateDomain', 'string');
   applyConfigFallback($DefinitionRepositoryName, 'ScanCore_Definitions', 'DefinitionRepositoryName', 'string');
   applyConfigFallback($DefinitionBranchName, 'main', 'DefinitionBranchName', 'string');
-  applyConfigFallback($DefinitionsUpdateSubscriptions, array('Virus', 'Malware', 'PUP'), 'DefinitionsUpdateSubscriptions', 'array');
+  applyConfigFallback($DefinitionsUpdateSubscriptions, array('Virus'), 'DefinitionsUpdateSubscriptions', 'array');
   applyConfigFallback($UpdateMethod, 'git', 'UpdateMethod', 'string');
   // / Validate the entries that control scanning behaviour.
   applyConfigFallback($DefaultMaxLogSize, 1024*1024*32, 'DefaultMaxLogSize', 'integer');
@@ -413,10 +405,12 @@ function validateConfig($coreVersion) {
   $InstallDir = resolvePath($InstallDir, $RP);
   // / A configuration file loaded from elsewhere reports its own folder as the installation.
   // / Fall back to the folder holding this core file whenever the core is not where it says.
-  if (!file_exists($InstallDir.$SEP.'ScanCore.php')) {
-    $ConfigFaults[] = 'Configuration entry $InstallDir does not contain ScanCore.php, using '.$RP.' instead.';
+  if (!file_exists($InstallDir.$SEP.$CoreFile)) {
+    $ConfigFaults[] = 'Configuration entry $InstallDir does not contain '.$CoreFile.', using '.$RP.' instead.';
     $InstallDir = $RP; }
   $ReportDir = resolvePath($ReportDir, $InstallDir);
+  // / A trailing separator is taken off, so the folder compares equal to the folder of the report file.
+  if (strlen($ReportDir) > 1) $ReportDir = rtrim($ReportDir, '/\\');
   $ReportFile = $ReportDir.$SEP.basename($ReportFileName);
   $RequiredDirs = array($ReportDir);
   $UpdateMethod = strtolower($UpdateMethod);
@@ -443,20 +437,18 @@ function validateConfig($coreVersion) {
   $DefGitDir = $DefInstallDir.$SEP.'.git';
   $AppGitDir = $AppInstallDir.$SEP.'.git';
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($versionsCompared, $coreVersion);
+  purgeSensitiveMemory($versionsCompared, $requiredConfigVersion);
   return array($VersionsMatch); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to work out which user & group should own anything ScanCore creates.
-// / An administrator running an update under sudo would otherwise leave every file owned
-// / by root, & the web server user that runs ScanCore the rest of the time could no
-// / longer write its own report file or install its own definition update.
-// / The installation directory is the reference, because whoever owns that is whoever
-// / this installation belongs to.
+// / A function to work out which user & group own anything that ScanCore creates while it runs as root.
+// / The owner of the installation directory is used, unless the configuration names another.
+// / Nothing is worked out for any other account, because only root may give a file away.
+// / Returns TRUE when an owner was found.
 function resolveOwnership($announce) {
-  global $InstallDir, $OwnerUser, $OwnerGroup, $PreserveOwnership, $OwnershipUid, $OwnershipGid, $RunningAsRoot;
   // / Set variables.
+  global $InstallDir, $OwnerUser, $OwnerGroup, $PreserveOwnership, $OwnershipUid, $OwnershipGid, $RunningAsRoot;
   $OwnershipResolved = FALSE;
   $OwnershipUid = $OwnershipGid = -1;
   $RunningAsRoot = FALSE;
@@ -492,9 +484,9 @@ function resolveOwnership($announce) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to tell whether root may change a path by its name.
-// / A folder may be changed, & so may a file with no other name. A link is not, because changing it
-// / by name would change whatever it points at. A file with a second hard link is not either, because
-// / that other name could be anywhere on the system, & so could the file another account linked here.
+// / A folder may be changed, & so may a file that has no other name.
+// / A link may not, because a change made by name would reach whatever the link points at.
+// / A file with a second hard link may not either, because its other name could be anywhere on the system.
 function pathIsPlainForRoot($path) {
   // / Set variables.
   $PathIsPlain = FALSE;
@@ -526,8 +518,8 @@ function changeOwnerWithoutFollowing($path, $ownerUid, $ownerGid) {
 // / Does nothing at all unless we are root, because nobody else may give a file away.
 // / A link or a file with a second hard link is left as it is, because root would change what it leads to.
 function applyOwnership($path, $isDirectory) {
-  global $RunningAsRoot, $PreserveOwnership, $OwnershipUid, $OwnershipGid, $FilePermissions, $DirectoryPermissions;
   // / Set variables.
+  global $RunningAsRoot, $PreserveOwnership, $OwnershipUid, $OwnershipGid, $FilePermissions, $DirectoryPermissions;
   $OwnershipApplied = FALSE;
   if ($RunningAsRoot && $PreserveOwnership && $OwnershipUid >= 0 && file_exists($path) && pathIsPlainForRoot($path)) {
     changeOwnerWithoutFollowing($path, $OwnershipUid, $OwnershipGid);
@@ -540,9 +532,8 @@ function applyOwnership($path, $isDirectory) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to record who owns a file & what its mode is, before it gets replaced.
-// / An update must not quietly change either. A file that was group writable so the web
-// / server could update it has to still be group writable afterwards.
+// / A function to record who owns a file & what its mode is, before the file is replaced.
+// / An update puts both back, so a file keeps the owner & the mode it had.
 function captureFileIdentity($path) {
   // / Set variables.
   $FileIdentity = array('exists' => FALSE, 'uid' => -1, 'gid' => -1, 'mode' => -1);
@@ -561,8 +552,8 @@ function captureFileIdentity($path) {
 // / The owner is only restored when we are root, because nobody else may give a file away.
 // / A link or a file with a second hard link is left as it is, because the change would reach what it leads to.
 function restoreFileIdentity($path, $fileIdentity) {
-  global $RunningAsRoot, $PreserveOwnership;
   // / Set variables.
+  global $RunningAsRoot, $PreserveOwnership;
   $IdentityRestored = FALSE;
   if ($fileIdentity['exists'] && file_exists($path) && pathIsPlainForRoot($path)) {
     if ($fileIdentity['mode'] >= 0) @chmod($path, $fileIdentity['mode']);
@@ -574,17 +565,33 @@ function restoreFileIdentity($path, $fileIdentity) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
+// / A function to create a folder, & every missing folder above it, as the installation's own.
+// / Each level is created by itself, so each one is handed to the owner as it appears.
+// / Returns TRUE when the folder exists afterwards.
+function makeOwnedDirectory($directory) {
+  // / Set variables.
+  $DirectoryExists = is_dir($directory);
+  $parentDirectory = dirname($directory);
+  if (!$DirectoryExists && $directory !== '' && $parentDirectory !== $directory) {
+    if (!is_dir($parentDirectory)) makeOwnedDirectory($parentDirectory);
+    if (@mkdir($directory, 0755)) applyOwnership($directory, TRUE);
+    $DirectoryExists = is_dir($directory); }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($parentDirectory, $directory);
+  return $DirectoryExists; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
 // / A function to create required directories when they do not already exist.
 function createDirs($RequiredDirs) {
-  global $RP, $SEP;
   // / Set variables.
+  global $RP, $SEP;
   $RequiredDirsExist = TRUE;
+  $reqdDir = '';
   // / Iterate through each required directory.
   foreach ($RequiredDirs as $reqdDir) {
     // / Detect if the directory already exists & create it if required.
-    if (!file_exists($reqdDir)) {
-      @mkdir($reqdDir, 0755, TRUE);
-      applyOwnership($reqdDir, TRUE); }
+    if (!file_exists($reqdDir)) makeOwnedDirectory($reqdDir);
     // / Copy an index.html file into the new directory as document root protection.
     if (!file_exists($reqdDir.$SEP.'index.html')) if (file_exists($RP.$SEP.'index.html')) {
       @copy($RP.$SEP.'index.html', $reqdDir.$SEP.'index.html');
@@ -597,10 +604,10 @@ function createDirs($RequiredDirs) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to start a new report file once the current one reaches the maximum size.
-// / Previous versions accepted a maximum log size but never acted upon it.
+// / The full file is renamed with the date & a number that no earlier file holds.
 function rotateLog($pendingBytes) {
-  global $ReportFile, $MaxLogSize, $Date, $LogBytesWritten;
   // / Set variables.
+  global $ReportFile, $MaxLogSize, $Date, $LogBytesWritten;
   $LogRotated = FALSE;
   $rotationIndex = 0;
   $rotatedFile = '';
@@ -629,62 +636,73 @@ function rotateLog($pendingBytes) {
 // / A log entry records normal activity & carries no number.
 // / A warning tells the administrator something happened that did not stop the work.
 // / An error records a failure that altered behaviour & always carries a documented number.
+// / The report folder of the installation is created when the first entry is written to it, & not before.
+// / Returns whether the entry was written & the entry as it is written, in that order.
 function addLogEntry($entry, $level, $errorNumber) {
-  global $ReportFile, $EOL, $LogAvailable, $LogBytesWritten;
   // / Set variables.
+  global $ReportFile, $ReportDir, $RequiredDirs, $EOL, $LogAvailable, $LogBytesWritten;
   $LogCreated = FALSE;
+  $LogLine = '';
   $preText = '';
   $entryTime = date("F j, Y, g:i a");
   $writeResult = FALSE;
   $reportExisted = FALSE;
+  $reportDirExists = TRUE;
   if (!is_numeric($errorNumber)) $errorNumber = 0;
   if ($level === 'error') $preText = 'ERROR!!! ScanCore-'.intval($errorNumber).' on '.$entryTime.', ';
   if ($level === 'warning') $preText = 'WARNING!!! ScanCore on '.$entryTime.', ';
   if ($level !== 'error' && $level !== 'warning') $preText = $entryTime.', ';
+  $LogLine = $preText.$entry;
   // / Write the entry only while the report file remains usable.
   if ($LogAvailable) {
-    rotateLog(strlen($preText.$entry.$EOL));
+    rotateLog(strlen($LogLine.$EOL));
     $reportExisted = file_exists($ReportFile);
-    $writeResult = @file_put_contents($ReportFile, $preText.$entry.$EOL, FILE_APPEND);
-    // / A report created while running as root would otherwise lock out the service user.
+    if (!$reportExisted && dirname($ReportFile) === $ReportDir) list($reportDirExists) = createDirs($RequiredDirs);
+    if ($reportDirExists) $writeResult = @file_put_contents($ReportFile, $LogLine.$EOL, FILE_APPEND);
+    // / A report that root creates is handed to the owner of the installation.
     if (!$reportExisted && $writeResult !== FALSE) applyOwnership($ReportFile, FALSE);
     if ($writeResult === FALSE) {
-      // / A scanner that cannot write a log must still scan, so logging is simply disabled.
+      // / A scanner that cannot write a report must still scan, so the report is switched off & the console is told why.
       $LogAvailable = FALSE;
-      echo 'WARNING!!! ScanCore-910, Cannot write to the report file:  '.$ReportFile.$EOL; }
+      echo 'ERROR!!! ScanCore-910 on '.$entryTime.', Cannot write to the report file:  '.$ReportFile.$EOL; }
     else {
       $LogBytesWritten = $LogBytesWritten + intval($writeResult);
       $LogCreated = TRUE; } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($preText, $entryTime, $writeResult, $reportExisted, $entry, $level, $errorNumber);
-  return array($LogCreated); }
+  purgeSensitiveMemory($preText, $entryTime, $writeResult, $reportExisted, $reportDirExists, $entry, $level, $errorNumber);
+  return array($LogCreated, $LogLine); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to handle important messages to the console & log file.
-// / The level argument replaces the boolean that previous versions used.
-// / Passing a boolean still works, so no call site can silently change meaning.
+// / The level must be one of log, warning or error.
+// / A warning or an error that the report file could not take is printed with its label instead, so it is never lost.
 function processOutput($txt, $level, $errorNumber, $requiredLog, $requiredConsole, $fatal) {
-  global $EOL, $Debug, $Verbose;
   // / Set variables.
+  global $EOL, $Debug, $Verbose;
   $OutputProcessed = FALSE;
   $entryLevel = 'log';
+  $logLine = '';
+  $logWasWanted = FALSE;
   // / Verify that all inputs are of the correct type.
   if (!is_string($txt)) $txt = '';
   if (!is_numeric($errorNumber)) $errorNumber = 0;
-  // / Translate the level argument, accepting the boolean that older call sites passed.
-  if ($level === TRUE or $level === 'error') $entryLevel = 'error';
-  if ($level === 'warning') $entryLevel = 'warning';
+  if ($level === 'error' or $level === 'warning') $entryLevel = $level;
   // / An error without a documented number is really a warning, so it gets recorded as one.
   if ($entryLevel === 'error' && intval($errorNumber) === 0) $entryLevel = 'warning';
   // / Log the provided text if the $Debug variable (-d switch) is set.
-  if ($Debug or $requiredLog) list ($OutputProcessed) = addLogEntry($txt, $entryLevel, $errorNumber);
-  // / Output the summary text to the terminal if the $Verbose (-v switch) variable is set.
-  if ($Verbose or $requiredConsole) echo $txt.$EOL;
+  if ($Debug or $requiredLog) {
+    $logWasWanted = TRUE;
+    list ($OutputProcessed, $logLine) = addLogEntry($txt, $entryLevel, $errorNumber); }
+  // / Print the labelled entry where the report file could not take a warning or an error.
+  if ($logWasWanted && !$OutputProcessed && $entryLevel !== 'log') echo $logLine.$EOL;
+  else {
+    // / Output the summary text to the terminal if the $Verbose (-v switch) variable is set.
+    if ($Verbose or $requiredConsole) echo $txt.$EOL; }
   // / Stop execution as needed, reporting a failing status to whatever invoked us.
   if ($fatal) exit(1);
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($txt, $entryLevel, $level, $errorNumber, $requiredLog, $requiredConsole, $fatal);
+  purgeSensitiveMemory($txt, $entryLevel, $logLine, $logWasWanted, $level, $errorNumber, $requiredLog, $requiredConsole, $fatal);
   return array($OutputProcessed); }
 // / -----------------------------------------------------------------------------------
 
@@ -704,14 +722,18 @@ function buildSubscriptionText($subscriptions) {
 // / -----------------------------------------------------------------------------------
 // / A function to reliably build help & version information.
 // / Every path is absolute so this works no matter which directory invoked ScanCore.
+// / The switch table is the one place in this file where a switch is described.
+// / Returns whether the information was built, the definition subscriptions, the version text & the help text, in that order.
 function buildHelpInformation() {
-  global $DefinitionsUpdateSubscriptions, $SubText, $VersionText, $HelpText, $ApplicationUpdateURL, $DefinitionUpdateURL, $DefsFile, $ConfigFile, $Version, $EOL;
   // / Set variables.
+  global $DefinitionsUpdateSubscriptions, $SubText, $VersionText, $HelpText, $ApplicationUpdateURL, $DefinitionUpdateURL, $DefsFile, $ConfigFile, $Version, $EOL;
   $InformationBuilt = FALSE;
   $SubText = $VersionText = $HelpText = '';
   $coreFilePath = realpath(__FILE__);
   $configFilePath = realpath($ConfigFile);
   $defsFilePath = realpath($DefsFile);
+  $titleLine = $switchForm = '';
+  $versionLines = $helpLines = $switchTable = $switchRow = array();
   $SubText = buildSubscriptionText($DefinitionsUpdateSubscriptions);
   // / Report an unresolved path plainly rather than printing the word false to the console.
   if ($configFilePath === FALSE) $configFilePath = 'Not found:  '.$ConfigFile;
@@ -719,21 +741,20 @@ function buildHelpInformation() {
   // / The core file is the running script, so it is always present by definition.
   if ($coreFilePath !== FALSE) {
     $InformationBuilt = TRUE;
-    $originalRepo = 'https://github.com/zelon88/ScanCore';
-    $licenseText = 'GPLv3';
-    $verText1 = 'ScanCore '.$Version.' by Justin Grimes (@zelon88), licensed under '.$licenseText.'.'.$EOL;
-    $verText2 = 'The original source code for this application can be found at:  '.$originalRepo.$EOL;
-    $verText3 = 'This installation is located at:  '.$coreFilePath.$EOL;
-    $verText4 = 'This installation is using a definitions file located at:  '.$defsFilePath.$EOL;
-    $verText5 = 'This installation is using a configuration file located at:  '.$configFilePath.$EOL;
-    $verText6 = 'This installation downloads Application updates from:  '.$ApplicationUpdateURL.$EOL;
-    $verText7 = 'This installation downloads Definition updates from:  '.$DefinitionUpdateURL.$EOL;
-    $verText8 = 'Configuration file was last updated on:  '.date("F d Y H:i:s.", intval(@filectime($ConfigFile))).$EOL;
-    $verText9 = 'Application update was last installed on:  '.date("F d Y H:i:s.", intval(@filectime($coreFilePath))).$EOL;
-    $verText10 = 'Definition update was last installed on:  '.date("F d Y H:i:s.", intval(@filectime($DefsFile))).$EOL;
-    $verText11 = 'This installation has the following Definition Subscriptions:  '.$SubText;
-    // / The switch table is the one place a switch is described, so adding a switch
-    // / means adding a row rather than another numbered variable in a chain of forty.
+    // / A caller reads the version of an installation from the opening of this line.
+    $titleLine = 'ScanCore '.$Version.' by Justin Grimes (@zelon88), licensed under GPLv3.';
+    $versionLines = array($titleLine,
+      'The original source code for this application can be found at:  https://github.com/zelon88/ScanCore',
+      'This installation is located at:  '.$coreFilePath,
+      'This installation is using a definitions file located at:  '.$defsFilePath,
+      'This installation is using a configuration file located at:  '.$configFilePath,
+      'This installation downloads Application updates from:  '.$ApplicationUpdateURL,
+      'This installation downloads Definition updates from:  '.$DefinitionUpdateURL,
+      'Configuration file was last updated on:  '.date("F d Y H:i:s.", intval(@filectime($ConfigFile))),
+      'Application update was last installed on:  '.date("F d Y H:i:s.", intval(@filectime($coreFilePath))),
+      'Definition update was last installed on:  '.date("F d Y H:i:s.", intval(@filectime($DefsFile))),
+      'This installation has the following Definition Subscriptions:  '.$SubText);
+    // / Each row is what a switch does, followed by every form the switch may be written in.
     $switchTable = array(
       array('Show version information', '-version', '-ver'),
       array('Show help information', '-help', '-h'),
@@ -746,7 +767,7 @@ function buildHelpInformation() {
       array('Force maximum scan depth (in folders)', '-maxdepth ###', '-md ###'),
       array('Enable "debug" mode (more logging)', '-debug', '-d'),
       array('Enable "verbose" mode (more console)', '-verbose', '-v'),
-      array('Force a specific report file', '-reportfile /path/to/file', '-rf /path/to/file'),
+      array('Force a specific report file', '-reportfile /path/to/file', '-rf /path/to/file', '-logfile /path/to/file', '-lf /path/to/file'),
       array('Force a specific configuration file', '-configfile /path/to/file', '-cf /path/to/file'),
       array('Force a specific definitions file', '-defsfile /path/to/file', '-df /path/to/file'),
       array('Force maximum log size (in bytes)', '-maxlogsize ###', '-ml ###'),
@@ -778,25 +799,28 @@ function buildHelpInformation() {
       array('Choose the update method', '-updatemethod git', '-um raw'),
       array('Perform definition update', '-updatedefinitions', '-ud'),
       array('Perform application update', '-updateapplication', '-ua'));
-    $switchText = '';
+    $helpLines = array($titleLine, '',
+      'Quick Start Examples:', '',
+      '  php /path/to/ScanCore.php /path/to/scan -r',
+      '  C:\Path-To-PHP-Binary.exe C:\Path-To-ScanCore.php C:\Path-To-Scan\ -m [integer] -c [integer] -v -d', '',
+      'Required Arguments Include:', '',
+      sprintf('  %-38s %s', 'File or folder to scan:', '/path/to/scan'), '',
+      'Optional Arguments Include:');
     foreach ($switchTable as $switchRow) {
-      $switchText = $switchText.$EOL.sprintf('  %-38s %s', $switchRow[0].':', $switchRow[1]).$EOL;
-      if ($switchRow[2] !== '') $switchText = $switchText.sprintf('  %-38s %s', '', $switchRow[2]).$EOL; }
-    $qsText1 = $EOL.'Quick Start Example:'.$EOL;
-    $qsText2 = $EOL.'  C:\Path-To-PHP-Binary.exe C:\Path-To-ScanCore.php C:\Path-To-Scan\ -m [integer] -c [integer] -v -d'.$EOL;
-    $HelpText = $verText1.$qsText1.$qsText2.$EOL.'Required Arguments Include:'.$EOL
-      .$EOL.'  File or folder to scan:                /path/to/scan'.$EOL
-      .$EOL.'Optional Arguments Include:'.$EOL.$switchText;
-    $VersionText = $verText1.$verText2.$verText3.$verText4.$verText5.$verText6.$verText7.$verText8.$verText9.$verText10.$verText11; }
+      $helpLines[] = '';
+      $helpLines[] = sprintf('  %-38s %s', $switchRow[0].':', $switchRow[1]);
+      foreach (array_slice($switchRow, 2) as $switchForm) $helpLines[] = sprintf('  %-38s %s', '', $switchForm); }
+    $HelpText = implode($EOL, $helpLines).$EOL;
+    $VersionText = implode($EOL, $versionLines); }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($coreFilePath, $configFilePath, $defsFilePath, $originalRepo, $licenseText, $switchTable, $switchRow, $switchText, $qsText1, $qsText2, $verText1, $verText2, $verText3, $verText4, $verText5, $verText6, $verText7, $verText8, $verText9, $verText10, $verText11);
+  purgeSensitiveMemory($coreFilePath, $configFilePath, $defsFilePath, $titleLine, $switchForm, $versionLines, $helpLines, $switchTable, $switchRow);
   return array($InformationBuilt, $SubText, $VersionText, $HelpText); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to read the value that follows a command line switch.
-// / Previous versions read the next element without checking that it existed.
-// / Reading past the end of the argument list produced an undefined array key warning.
+// / Returns whether a value was found & the sanitized value, in that order.
+// / A switch written last has no value after it, & the configured value is kept.
 function readArgumentValue($argumentList, $switchKey, $switchName) {
   // / Set variables.
   $ValueFound = FALSE;
@@ -809,6 +833,21 @@ function readArgumentValue($argumentList, $switchKey, $switchName) {
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
   purgeSensitiveMemory($argumentList, $switchKey, $switchName);
   return array($ValueFound, $ArgumentValue); }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to apply the value that follows a command line switch to the setting it overrides.
+// / The setting is taken by reference & keeps the value it had when the switch carries none.
+// / Returns TRUE when the setting was given a new value.
+function applyArgumentValue(&$setting, $argumentList, $switchKey, $switchName) {
+  // / Set variables.
+  $ValueApplied = FALSE;
+  $argumentValue = '';
+  list($ValueApplied, $argumentValue) = readArgumentValue($argumentList, $switchKey, $switchName);
+  if ($ValueApplied) $setting = $argumentValue;
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($argumentValue, $argumentList, $switchKey, $switchName);
+  return $ValueApplied; }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
@@ -827,105 +866,110 @@ function validateNumericSetting($candidate, $defaultValue, $minimumValue, $setti
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
+// / A function to lower one budget to a ceiling & to say that it was lowered.
+// / The budget is taken by reference.
+// / Returns TRUE when the budget was lowered.
+function lowerBudgetToCeiling(&$budget, $budgetCeiling, $budgetName) {
+  // / Set variables.
+  $BudgetLowered = FALSE;
+  if ($budget > $budgetCeiling) {
+    processOutput('The '.$budgetName.' of '.$budget.' does not fit the MemoryLimit, using '.$budgetCeiling.' instead.', 'warning', 0, TRUE, FALSE, FALSE);
+    $budget = $budgetCeiling;
+    $BudgetLowered = TRUE; }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($budgetCeiling, $budgetName);
+  return $BudgetLowered; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to hold the read budgets to what the memory limit can carry.
+// / A chunk is held twice while it is searched, beside what the interpreter itself needs, so a chunk is a quarter of the limit at most.
+// / A container member is held twice at every level of nesting, so the entry budget is divided by the depth as well.
+// / An inflated png chunk is held beside the chunk it came from, so the chunk budget is a sixteenth of the limit at most.
+// / A file that is larger than a lowered budget is reported as incomplete, where a larger budget would have stopped the interpreter.
+// / Returns the number of budgets that were lowered.
+function fitBudgetsToMemoryLimit() {
+  // / Set variables.
+  global $MemoryLimit, $ChunkSize, $MaxArchiveEntrySize, $MaxArchiveDepth, $MaxImageChunkSize;
+  $BudgetsLowered = 0;
+  if (lowerBudgetToCeiling($ChunkSize, max(4096, intdiv($MemoryLimit, 4)), 'ChunkSize')) $BudgetsLowered++;
+  if (lowerBudgetToCeiling($MaxArchiveEntrySize, max(1024, intdiv($MemoryLimit, 4 * ($MaxArchiveDepth + 1))), 'MaxArchiveEntrySize')) $BudgetsLowered++;
+  if (lowerBudgetToCeiling($MaxImageChunkSize, max(1024, intdiv($MemoryLimit, 16)), 'MaxImageChunkSize')) $BudgetsLowered++;
+  return $BudgetsLowered; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
 // / A function to parse supplied command-line arguments.
-// / The -configfile & -cf arguments are processed by the loadConfig() function.
-// / The -defsfile & -df arguments are processed by the loadConfig() function.
+// / The first argument is the file or folder to scan, & every switch is written after it.
+// / The configuration file, the definitions file & the report file are settled by loadConfig(), before anything is logged.
+// / Returns the check, whether a scan was asked for, the path to scan & the settings the main logic acts on, in that order.
 function parseArgs($argumentList) {
-  global $ArgsParsed, $ReportFile, $ReportDir, $MaxLogSize, $Debug, $Verbose, $ChunkSize, $MemoryLimit, $DefaultMemoryLimit, $DefaultChunkSize, $DefaultMaxLogSize, $PerformDefUpdate, $PerformAppUpdate, $VersionText, $HelpText, $ConfigFilePath, $PerformScan, $ScanLoc, $InstallDir, $MaxScanDepth, $FollowSymlinks, $RP;
+  // / Set variables.
+  global $ArgsParsed, $ReportFile, $ReportDir, $MaxLogSize, $Debug, $Verbose, $ChunkSize, $MemoryLimit, $DefaultMemoryLimit, $DefaultChunkSize, $DefaultMaxLogSize, $PerformDefUpdate, $PerformAppUpdate, $VersionText, $HelpText, $ConfigFilePath, $PerformScan, $ScanLoc, $InstallDir, $MaxScanDepth, $FollowSymlinks;
   global $ClassifyContent, $EnabledClassifiers, $MinimumLanguageSignatures, $MinimumDataSignatureLength, $InspectArchivedContent;
   global $MaxArchiveEntries, $MaxArchiveEntrySize, $MaxArchiveTotalSize, $MaxArchiveCompressionRatio, $ConnectionTimeout, $UpdateMethod;
   global $ReportSuspicious, $PreserveOwnership, $OwnerUser, $OwnerGroup, $UseHashIndex, $HashIndexThreshold, $RebuildHashIndex;
   global $InspectImages, $MaxImagePixels, $MaxImageChunkSize, $MaxArchiveDepth;
-  // / Set variables.
   $ArgsParsed = $PerformScan = $Recursion = FALSE;
   $RebuildHashIndex = FALSE;
   $PerformDefUpdate = $PerformAppUpdate = $showVersion = $showHelp = FALSE;
   $PathToScan = '';
-  $valueFound = FALSE;
-  $argumentValue = $currentSwitch = '';
+  $valueFound = $informationBuilt = FALSE;
+  $argumentValue = $currentSwitch = $subscriptionText = '';
   $scanPathSupplied = FALSE;
   // / Iterate the arguments once, recording every switch that was supplied.
   foreach ($argumentList as $argKey => $argValue) {
     redeclare($currentSwitch, normalizeSwitch($argValue));
+    // / Read the switches that ask for information or for an update.
     if ($currentSwitch === '-version' or $currentSwitch === '-ver') $showVersion = TRUE;
     if ($currentSwitch === '-h' or $currentSwitch === '-help') $showHelp = TRUE;
+    if ($currentSwitch === '-updatedefinitions' or $currentSwitch === '-ud') $PerformDefUpdate = TRUE;
+    if ($currentSwitch === '-updateapplication' or $currentSwitch === '-ua') $PerformAppUpdate = TRUE;
+    // / Read the switches that are complete by themselves.
     if ($currentSwitch === '-debug' or $currentSwitch === '-d') $Debug = TRUE;
     if ($currentSwitch === '-verbose' or $currentSwitch === '-v') $Verbose = TRUE;
     if ($currentSwitch === '-recursion' or $currentSwitch === '-r') $Recursion = TRUE;
     if ($currentSwitch === '-norecursion' or $currentSwitch === '-nr') $Recursion = FALSE;
     if ($currentSwitch === '-followsymlinks' or $currentSwitch === '-fs') $FollowSymlinks = TRUE;
     if ($currentSwitch === '-nofollowsymlinks' or $currentSwitch === '-nfs') $FollowSymlinks = FALSE;
+    if ($currentSwitch === '-suspicious' or $currentSwitch === '-sus') $ReportSuspicious = TRUE;
+    if ($currentSwitch === '-nosuspicious' or $currentSwitch === '-nsus') $ReportSuspicious = FALSE;
     if ($currentSwitch === '-classify' or $currentSwitch === '-cy') $ClassifyContent = TRUE;
     if ($currentSwitch === '-noclassify' or $currentSwitch === '-ncy') $ClassifyContent = FALSE;
     if ($currentSwitch === '-inspectarchives' or $currentSwitch === '-ia') $InspectArchivedContent = TRUE;
     if ($currentSwitch === '-noinspectarchives' or $currentSwitch === '-nia') $InspectArchivedContent = FALSE;
     if ($currentSwitch === '-inspectimages' or $currentSwitch === '-ii') $InspectImages = TRUE;
     if ($currentSwitch === '-noinspectimages' or $currentSwitch === '-nii') $InspectImages = FALSE;
-    if ($currentSwitch === '-maximagepixels' or $currentSwitch === '-mip') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MaxImagePixels = $argumentValue; }
-    if ($currentSwitch === '-maximagechunksize' or $currentSwitch === '-mics') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MaxImageChunkSize = $argumentValue; }
-    if ($currentSwitch === '-maxarchivedepth' or $currentSwitch === '-mad') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MaxArchiveDepth = $argumentValue; }
-    if ($currentSwitch === '-suspicious' or $currentSwitch === '-sus') $ReportSuspicious = TRUE;
-    if ($currentSwitch === '-nosuspicious' or $currentSwitch === '-nsus') $ReportSuspicious = FALSE;
     if ($currentSwitch === '-nopreserveownership' or $currentSwitch === '-npo') $PreserveOwnership = FALSE;
     if ($currentSwitch === '-nohashindex' or $currentSwitch === '-nhi') $UseHashIndex = FALSE;
     if ($currentSwitch === '-rebuildindex' or $currentSwitch === '-ri') $RebuildHashIndex = TRUE;
-    if ($currentSwitch === '-hashindexthreshold' or $currentSwitch === '-hit') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $HashIndexThreshold = $argumentValue; }
+    // / Read the switches whose value is the setting, exactly as it was written.
+    if ($currentSwitch === '-memorylimit' or $currentSwitch === '-m') applyArgumentValue($MemoryLimit, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-chunksize' or $currentSwitch === '-c') applyArgumentValue($ChunkSize, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-maxdepth' or $currentSwitch === '-md') applyArgumentValue($MaxScanDepth, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-maxlogsize' or $currentSwitch === '-ml') applyArgumentValue($MaxLogSize, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-maxarchivedepth' or $currentSwitch === '-mad') applyArgumentValue($MaxArchiveDepth, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-maximagepixels' or $currentSwitch === '-mip') applyArgumentValue($MaxImagePixels, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-maximagechunksize' or $currentSwitch === '-mics') applyArgumentValue($MaxImageChunkSize, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-maxarchiveentries' or $currentSwitch === '-mae') applyArgumentValue($MaxArchiveEntries, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-maxarchiveentrysize' or $currentSwitch === '-maes') applyArgumentValue($MaxArchiveEntrySize, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-maxarchivetotalsize' or $currentSwitch === '-mats') applyArgumentValue($MaxArchiveTotalSize, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-maxarchiveratio' or $currentSwitch === '-mar') applyArgumentValue($MaxArchiveCompressionRatio, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-minlanguagesignatures' or $currentSwitch === '-mls') applyArgumentValue($MinimumLanguageSignatures, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-mindatasignature' or $currentSwitch === '-mds') applyArgumentValue($MinimumDataSignatureLength, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-hashindexthreshold' or $currentSwitch === '-hit') applyArgumentValue($HashIndexThreshold, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-connectiontimeout' or $currentSwitch === '-ct') applyArgumentValue($ConnectionTimeout, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-owner' or $currentSwitch === '-ow') applyArgumentValue($OwnerUser, $argumentList, $argKey, $currentSwitch);
+    if ($currentSwitch === '-group' or $currentSwitch === '-gr') applyArgumentValue($OwnerGroup, $argumentList, $argKey, $currentSwitch);
+    // / Read the switches whose value is reshaped before it becomes the setting.
     if ($currentSwitch === '-classifiers' or $currentSwitch === '-cl') {
       list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
       // / An empty list is a real answer here, so a lone comma switches everything off.
       if ($valueFound) $EnabledClassifiers = array_filter(array_map('trim', explode(',', $argumentValue)), 'strlen'); }
-    if ($currentSwitch === '-owner' or $currentSwitch === '-ow') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $OwnerUser = $argumentValue; }
-    if ($currentSwitch === '-group' or $currentSwitch === '-gr') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $OwnerGroup = $argumentValue; }
     if ($currentSwitch === '-updatemethod' or $currentSwitch === '-um') {
       list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
       if ($valueFound) $UpdateMethod = strtolower($argumentValue); }
-    if ($currentSwitch === '-minlanguagesignatures' or $currentSwitch === '-mls') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MinimumLanguageSignatures = $argumentValue; }
-    if ($currentSwitch === '-mindatasignature' or $currentSwitch === '-mds') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MinimumDataSignatureLength = $argumentValue; }
-    if ($currentSwitch === '-maxarchiveentries' or $currentSwitch === '-mae') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MaxArchiveEntries = $argumentValue; }
-    if ($currentSwitch === '-maxarchiveentrysize' or $currentSwitch === '-maes') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MaxArchiveEntrySize = $argumentValue; }
-    if ($currentSwitch === '-maxarchivetotalsize' or $currentSwitch === '-mats') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MaxArchiveTotalSize = $argumentValue; }
-    if ($currentSwitch === '-maxarchiveratio' or $currentSwitch === '-mar') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MaxArchiveCompressionRatio = $argumentValue; }
-    if ($currentSwitch === '-connectiontimeout' or $currentSwitch === '-ct') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $ConnectionTimeout = $argumentValue; }
-    if ($currentSwitch === '-updatedefinitions' or $currentSwitch === '-ud') $PerformDefUpdate = TRUE;
-    if ($currentSwitch === '-updateapplication' or $currentSwitch === '-ua') $PerformAppUpdate = TRUE;
-    if ($currentSwitch === '-memorylimit' or $currentSwitch === '-m') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MemoryLimit = $argumentValue; }
-    if ($currentSwitch === '-chunksize' or $currentSwitch === '-c') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $ChunkSize = $argumentValue; }
-    if ($currentSwitch === '-maxlogsize' or $currentSwitch === '-ml') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MaxLogSize = $argumentValue; }
-    if ($currentSwitch === '-maxdepth' or $currentSwitch === '-md') {
-      list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
-      if ($valueFound) $MaxScanDepth = $argumentValue; }
+    // / The report file was settled by loadConfig(), & it is read again here so that a switch with no value is reported.
     if ($currentSwitch === '-reportfile' or $currentSwitch === '-rf' or $currentSwitch === '-logfile' or $currentSwitch === '-lf') {
       list($valueFound, $argumentValue) = readArgumentValue($argumentList, $argKey, $currentSwitch);
       if ($valueFound) $ReportFile = resolvePath($argumentValue, $ReportDir); } }
@@ -950,17 +994,16 @@ function parseArgs($argumentList) {
   if ($UpdateMethod !== 'git' && $UpdateMethod !== 'raw') {
     processOutput('The UpdateMethod override is not git or raw, using git instead.', 'warning', 0, TRUE, FALSE, FALSE);
     $UpdateMethod = 'git'; }
-  // / A chunk larger than the memory limit would defeat the point of chunking at all.
-  if ($ChunkSize > $MemoryLimit) {
-    processOutput('The ChunkSize exceeds the MemoryLimit, reducing the ChunkSize to match.', 'warning', 0, TRUE, FALSE, FALSE);
-    $ChunkSize = $MemoryLimit; }
+  // / Hold every read budget to what the memory limit can carry.
+  fitBudgetsToMemoryLimit();
   // / Detect if version or help information is being requested.
   if ($showVersion or $showHelp) {
-    list ($InformationBuilt, $SubText, $VersionText, $HelpText) = buildHelpInformation();
-    if ($InformationBuilt) processOutput('Built version information.', 'log', 0, FALSE, FALSE, FALSE);
+    list ($informationBuilt, $subscriptionText, $VersionText, $HelpText) = buildHelpInformation();
+    if ($informationBuilt) processOutput('Built version information.', 'log', 0, FALSE, FALSE, FALSE);
     else processOutput('Cannot build version information!', 'warning', 0, TRUE, TRUE, FALSE);
-    if ($showVersion) processOutput($VersionText, 'log', 0, TRUE, TRUE, FALSE);
-    if ($showHelp) processOutput($HelpText, 'log', 0, TRUE, TRUE, FALSE);
+    // / The version & the help are answers for the console, so neither is written to the report.
+    if ($showVersion) processOutput($VersionText, 'log', 0, FALSE, TRUE, FALSE);
+    if ($showHelp) processOutput($HelpText, 'log', 0, FALSE, TRUE, FALSE);
     $ArgsParsed = TRUE; }
   // / Detect if an update is being requested.
   if ($PerformDefUpdate or $PerformAppUpdate) {
@@ -990,7 +1033,7 @@ function parseArgs($argumentList) {
           processOutput('The MemoryLimit is:  '.$MemoryLimit, 'log', 0, FALSE, FALSE, FALSE);
           $ArgsParsed = $PerformScan = TRUE; } } } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($argKey, $argValue, $currentSwitch, $showVersion, $showHelp, $valueFound, $argumentValue, $scanPathSupplied, $InformationBuilt, $SubText, $argumentList);
+  purgeSensitiveMemory($argKey, $argValue, $currentSwitch, $showVersion, $showHelp, $valueFound, $argumentValue, $scanPathSupplied, $informationBuilt, $subscriptionText, $argumentList);
   return array($ArgsParsed, $PerformScan, $PathToScan, $MemoryLimit, $ChunkSize, $Debug, $Verbose, $Recursion, $ReportFile, $MaxLogSize, $PerformDefUpdate, $PerformAppUpdate); }
 // / -----------------------------------------------------------------------------------
 
@@ -999,8 +1042,8 @@ function parseArgs($argumentList) {
 // / The cleaner is only ever aimed at the temporary update directories.
 // / A blank or misconfigured repository name must never point it somewhere else.
 function cleanTargetIsSafe($location) {
-  global $InstallDir, $SEP;
   // / Set variables.
+  global $InstallDir, $SEP;
   $TargetIsSafe = FALSE;
   $resolvedLocation = '';
   $resolvedInstall = realpath($InstallDir);
@@ -1019,8 +1062,8 @@ function cleanTargetIsSafe($location) {
 // / A function to remove files & folders.
 // / A symbolic link is removed as a link so the cleaner never walks outside its target.
 function clean($Location) {
-  global $SEP;
   // / Set variables.
+  global $SEP;
   $LocationCleaned = FALSE;
   $entryName = '';
   $entryList = array();
@@ -1058,8 +1101,8 @@ function clean($Location) {
 // / This function is limited to the two domains defined in the configuration file.
 // / A scheme or a trailing path is stripped, because a socket only wants a host name.
 function connectionSuccess($type) {
-  global $ApplicationUpdateDomain, $DefinitionUpdateDomain, $ConnectionTimeout;
   // / Set variables.
+  global $ApplicationUpdateDomain, $DefinitionUpdateDomain, $ConnectionTimeout;
   $ConnectionResult = FALSE;
   $connection = FALSE;
   $urlToCheck = '';
@@ -1084,21 +1127,21 @@ function connectionSuccess($type) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to download a single file from a remote repository.
-// / Previous versions tested a remote address with file_exists(), which never succeeds.
 // / The built in downloader is tried first & cURL is used as the fallback.
+// / A repository that answers with its own not found page is treated as a failed download.
 function fetchRemoteFile($sourceUrl, $destinationFile) {
-  global $ConnectionTimeout;
   // / Set variables.
+  global $ConnectionTimeout;
   $FileFetched = FALSE;
   $fetchedData = FALSE;
   $streamContext = NULL;
   $writeResult = FALSE;
-  $shellResult = '';
+  $commandRan = FALSE;
+  $commandOutput = '';
   // / Try the built in downloader first, which needs no external binary.
   if (ini_get('allow_url_fopen')) {
     $streamContext = stream_context_create(array('http' => array('timeout' => $ConnectionTimeout, 'follow_location' => 1, 'user_agent' => 'ScanCore')));
     $fetchedData = @file_get_contents($sourceUrl, FALSE, $streamContext); }
-  // / A repository that answers with its own not found page is treated as a failed download.
   if (is_string($fetchedData)) if (trim($fetchedData) === '' or trim($fetchedData) === '404: Not Found') $fetchedData = FALSE;
   if (is_string($fetchedData)) {
     $writeResult = @file_put_contents($destinationFile, $fetchedData);
@@ -1106,81 +1149,81 @@ function fetchRemoteFile($sourceUrl, $destinationFile) {
   // / Fall back to cURL when the built in downloader is unavailable or came back empty.
   if (!$FileFetched) {
     processOutput('Attempting download with cURL against URL:  '.$sourceUrl, 'log', 0, FALSE, FALSE, FALSE);
-    $shellResult = shell_exec('curl -Ls --max-time '.intval($ConnectionTimeout).' '.escapeshellarg($sourceUrl).' --output '.escapeshellarg($destinationFile).' 2>&1');
+    list($commandRan, $commandOutput) = runShellCommand('curl -Ls --max-time '.intval($ConnectionTimeout).' '.escapeshellarg($sourceUrl).' --output '.escapeshellarg($destinationFile).' 2>&1');
+    if (!$commandRan) processOutput('Cannot run cURL, because this interpreter has no shell.', 'log', 0, FALSE, FALSE, FALSE);
     if (file_exists($destinationFile)) if (filesize($destinationFile) > 0) {
       // / Confirm that cURL did not simply save the repository not found page to disk.
       redeclare($fetchedData, @file_get_contents($destinationFile));
       if (is_string($fetchedData)) if (trim($fetchedData) !== '404: Not Found') $FileFetched = TRUE; } }
   if (!$FileFetched) if (file_exists($destinationFile)) @unlink($destinationFile);
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($fetchedData, $streamContext, $writeResult, $shellResult, $sourceUrl, $destinationFile);
+  purgeSensitiveMemory($fetchedData, $streamContext, $writeResult, $commandRan, $commandOutput, $sourceUrl, $destinationFile);
   return $FileFetched; }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to clone an update repository into a named destination directory.
-// / Previous versions cloned into the working directory & ignored the configured branch.
+// / The configured branch is the one cloned, & only its newest commit is fetched.
 // / Every value reaching the shell is escaped, because they arrive from a text file.
 function cloneRepository($repositoryUrl, $branchName, $destinationDir) {
   // / Set variables.
   $RepositoryCloned = FALSE;
-  $shellResult = '';
-  $gitAvailable = '';
+  $commandRan = FALSE;
+  $commandOutput = '';
   // / Confirm that git is actually installed before relying upon it.
-  $gitAvailable = shell_exec('git --version 2>&1');
-  if (is_string($gitAvailable) && stripos($gitAvailable, 'git version') !== FALSE) {
-    $shellResult = shell_exec('git clone --depth 1 --branch '.escapeshellarg($branchName).' -- '.escapeshellarg($repositoryUrl).' '.escapeshellarg($destinationDir).' 2>&1');
+  list($commandRan, $commandOutput) = runShellCommand('git --version 2>&1');
+  if (!$commandRan or stripos($commandOutput, 'git version') === FALSE) processOutput('Cannot find a usable git binary.', 'warning', 0, TRUE, FALSE, FALSE);
+  else {
+    list($commandRan, $commandOutput) = runShellCommand('git clone --depth 1 --branch '.escapeshellarg($branchName).' -- '.escapeshellarg($repositoryUrl).' '.escapeshellarg($destinationDir).' 2>&1');
     if (is_dir($destinationDir)) $RepositoryCloned = TRUE;
-    if (!$RepositoryCloned) processOutput('The git clone operation did not produce a directory:  '.trim(strval($shellResult)), 'warning', 0, TRUE, FALSE, FALSE); }
-  else processOutput('Cannot find a usable git binary, consider setting $UpdateMethod to raw.', 'warning', 0, TRUE, FALSE, FALSE);
+    if (!$RepositoryCloned) processOutput('The git clone operation did not produce a directory:  '.collapseToOneLine($commandOutput), 'warning', 0, TRUE, FALSE, FALSE); }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($shellResult, $gitAvailable, $repositoryUrl, $branchName, $destinationDir);
+  purgeSensitiveMemory($commandRan, $commandOutput, $repositoryUrl, $branchName, $destinationDir);
   return $RepositoryCloned; }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to run a syntax check against a PHP file before it is trusted.
 // / A downloaded core that does not parse would take the installation down with it.
-// / A server with no shell cannot lint, so the check reports that it was not performed
-// / rather than reporting a failure it never actually observed.
+// / An interpreter with no shell cannot run the check, which is reported as a check that was not performed & never as one that failed.
+// / Returns whether the check was performed, whether the file passed & what the interpreter said where it did not, in that order.
 function lintPhpFile($phpFile) {
   // / Set variables.
   $LintPerformed = $LintPassed = FALSE;
   $LintNote = '';
-  $shellResult = '';
-  if (!function_exists('shell_exec')) $LintNote = 'no shell is available to lint with';
+  $commandRan = FALSE;
+  $commandOutput = '';
+  list($commandRan, $commandOutput) = runShellCommand(escapeshellarg(PHP_BINARY).' -l '.escapeshellarg($phpFile).' 2>&1');
+  if (!$commandRan) $LintNote = 'no shell is available to lint with';
   else {
-    $shellResult = shell_exec(escapeshellarg(PHP_BINARY).' -l '.escapeshellarg($phpFile).' 2>&1');
-    if (!is_string($shellResult)) $LintNote = 'the lint command returned nothing';
+    if ($commandOutput === '') $LintNote = 'the lint command returned nothing';
     else {
       $LintPerformed = TRUE;
-      if (stripos($shellResult, 'No syntax errors detected') !== FALSE) $LintPassed = TRUE;
-      else $LintNote = trim($shellResult); } }
+      if (stripos($commandOutput, 'No syntax errors detected') !== FALSE) $LintPassed = TRUE;
+      else $LintNote = collapseToOneLine($commandOutput); } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($shellResult, $phpFile);
+  purgeSensitiveMemory($commandRan, $commandOutput, $phpFile);
   return array($LintPerformed, $LintPassed, $LintNote); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to count the definitions in a file that could actually match something.
-// / Used to verify a staged definitions file before it replaces a working one.
+// / A staged definitions file is counted before it replaces a working one, & again once it is in place.
 function countUsableDefinitions($definitionsFile) {
   // / Set variables.
   $UsableDefinitions = 0;
-  $rawLines = array();
-  $lineFields = array();
-  $fieldIndex = 0;
+  $rawLines = $lineFields = array();
+  $rawLine = '';
   $lineIsUsable = FALSE;
   if (file_exists($definitionsFile)) {
     $rawLines = file($definitionsFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
     if (!is_array($rawLines)) $rawLines = array();
     foreach ($rawLines as $rawLine) {
       redeclare($lineIsUsable, FALSE);
-      if (trim($rawLine) !== '' && substr(trim($rawLine), 0, 1) !== '#') {
-        list($lineIsUsable, $lineFields) = parseDefinitionRecord(trim($rawLine)); }
+      if (trim($rawLine) !== '' && substr(trim($rawLine), 0, 1) !== '#') list($lineIsUsable, $lineFields) = parseDefinitionRecord(trim($rawLine));
       if ($lineIsUsable) $UsableDefinitions++; } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($rawLines, $rawLine, $lineFields, $fieldIndex, $lineIsUsable, $definitionsFile);
+  purgeSensitiveMemory($rawLines, $rawLine, $lineFields, $lineIsUsable, $definitionsFile);
   return $UsableDefinitions; }
 // / -----------------------------------------------------------------------------------
 
@@ -1192,7 +1235,7 @@ function stageUpdateFile($sourceFile, $targetFile) {
   $FileStaged = FALSE;
   $stagedFile = $targetFile.'.new';
   if (file_exists($stagedFile)) @unlink($stagedFile);
-  if (!is_dir(dirname($targetFile))) @mkdir(dirname($targetFile), 0755, TRUE);
+  if (!is_dir(dirname($targetFile))) makeOwnedDirectory(dirname($targetFile));
   if (file_exists($sourceFile)) $FileStaged = @copy($sourceFile, $stagedFile);
   if ($FileStaged) applyOwnership($stagedFile, FALSE);
   if (!$FileStaged) processOutput('Cannot stage a downloaded file at:  '.$stagedFile, 'warning', 0, TRUE, FALSE, FALSE);
@@ -1204,8 +1247,10 @@ function stageUpdateFile($sourceFile, $targetFile) {
 // / -----------------------------------------------------------------------------------
 // / A function to verify a staged file before anything installed gets moved aside.
 // / A file that fails here costs nothing, because the installation is still untouched.
+// / Returns whether the file passed & why it did not, in that order.
 function verifyStagedFile($targetFile) {
   // / Set variables.
+  global $ClassifierFileName;
   $FileVerified = FALSE;
   $VerificationNote = '';
   $stagedFile = $targetFile.'.new';
@@ -1234,7 +1279,8 @@ function verifyStagedFile($targetFile) {
             $FileVerified = FALSE;
             $VerificationNote = 'the staged file does not parse:  '.$lintNote; } } }
       // / A definitions file has to yield something matchable before it replaces one.
-      if ($FileVerified && $fileExtension === 'def') if (countUsableDefinitions($stagedFile) < 1) if (basename($targetFile) !== 'ScanCore_Classifiers.def') {
+      // / The classifier file is not a definitions file, so it is not held to that.
+      if ($FileVerified && $fileExtension === 'def') if (basename($targetFile) !== basename($ClassifierFileName)) if (countUsableDefinitions($stagedFile) < 1) {
         $FileVerified = FALSE;
         $VerificationNote = 'the staged definitions file contains nothing matchable'; } } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
@@ -1243,8 +1289,8 @@ function verifyStagedFile($targetFile) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to move a verified staged file into place, keeping the old one aside.
-// / The old file is renamed rather than deleted, so a failed test can put it back.
+// / A function to move a verified staged file into place, keeping the installed one aside.
+// / The installed file is renamed rather than deleted, so a failed test can put it back.
 function swapStagedFile($targetFile) {
   // / Set variables.
   $FileSwapped = FALSE;
@@ -1259,8 +1305,7 @@ function swapStagedFile($targetFile) {
   if (!$oldWasMoved) processOutput('Cannot move the installed file aside:  '.$targetFile, 'warning', 0, TRUE, FALSE, FALSE);
   else {
     $FileSwapped = @rename($stagedFile, $targetFile);
-    // / Give the replacement the same owner & mode the file it replaced had. An update
-    // / that quietly made a file root owned would stop the service updating ever again.
+    // / The replacement is given the owner & the mode of the file that it replaced.
     if ($FileSwapped) {
       if ($targetIdentity['exists']) restoreFileIdentity($targetFile, $targetIdentity);
       else applyOwnership($targetFile, FALSE); }
@@ -1314,44 +1359,47 @@ function discardStagedFile($targetFile) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to prove that the installation still runs after an update was applied.
-// / The freshly installed core is asked for its version in a separate process, because
-// / the running process still holds the code it was started with.
+// / The installed core is asked for its version in a process of its own, because this process still runs the code it started with.
+// / Returns whether the test was performed, whether the core passed & what it printed where it did not, in that order.
 function testInstalledApplication() {
   // / Set variables.
+  global $InstallDir, $SEP, $CoreFile;
   $TestPerformed = $TestPassed = FALSE;
   $TestNote = '';
-  global $InstallDir, $SEP;
-  $coreFile = $InstallDir.$SEP.'ScanCore.php';
-  $shellResult = '';
-  if (!function_exists('shell_exec')) $TestNote = 'no shell is available to test with';
+  $installedCore = $InstallDir.$SEP.$CoreFile;
+  $commandRan = FALSE;
+  $commandOutput = '';
+  if (!file_exists($installedCore)) $TestNote = 'the installed core is missing';
   else {
-    if (!file_exists($coreFile)) $TestNote = 'the installed core is missing';
+    list($commandRan, $commandOutput) = runShellCommand(escapeshellarg(PHP_BINARY).' '.escapeshellarg($installedCore).' -version 2>&1');
+    if (!$commandRan) $TestNote = 'no shell is available to test with';
     else {
-      $shellResult = shell_exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($coreFile).' -version 2>&1');
-      if (!is_string($shellResult)) $TestNote = 'the installed core returned nothing';
+      if ($commandOutput === '') $TestNote = 'the installed core returned nothing';
       else {
         $TestPerformed = TRUE;
         // / A working core opens its version screen with its own name & version number.
-        if (stripos($shellResult, 'ScanCore v') !== FALSE) $TestPassed = TRUE;
-        else $TestNote = trim($shellResult); } } }
+        if (stripos($commandOutput, 'ScanCore v') !== FALSE) $TestPassed = TRUE;
+        else $TestNote = collapseToOneLine($commandOutput); } } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($coreFile, $shellResult);
+  purgeSensitiveMemory($installedCore, $commandRan, $commandOutput);
   return array($TestPerformed, $TestPassed, $TestNote); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to install definition updates.
 // / The new definitions are staged beside the working ones, verified, then swapped in.
-// / The previous file is retired rather than deleted, so a failed test can restore it.
+// / The working file is kept aside rather than deleted, so a failed test can restore it.
 // / Nothing installed is touched until every staged file has passed verification.
+// / Returns whether the update was installed & whether any subscribed file was left out of it, in that order.
 function updateDefinitions() {
-  global $DefinitionUpdates, $DefinitionUpdateURL, $DefinitionsUpdateSubscriptions, $DefsFile, $DefInstallDir, $DefGitDir, $UpdateMethod, $SEP, $EOL, $RP, $DefinitionBranchName;
   // / Set variables.
+  global $DefinitionUpdates, $DefinitionUpdateURL, $DefinitionsUpdateSubscriptions, $DefsFile, $DefInstallDir, $DefGitDir, $UpdateMethod, $SEP, $EOL, $RP, $DefinitionBranchName;
   $UpdateDefinitionsComplete = $UpdateDefinitionsErrors = FALSE;
   $subData = $subText = $verificationNote = '';
   $subCount = $subTotal = $installedCount = 0;
-  $connectionResult = $sourceReady = $stagingReady = $fileVerified = $fileSwapped = FALSE;
+  $connectionResult = $sourceReady = $sourceObtained = $stagingReady = $fileVerified = $fileSwapped = FALSE;
   $defSubs = $defSubFile = $rawDefURL = $subData1 = '';
+  $downloadMethod = $UpdateMethod;
   $subTotal = count($DefinitionsUpdateSubscriptions);
   $subText = buildSubscriptionText($DefinitionsUpdateSubscriptions);
   // / Only perform definition updates if they are enabled in the configuration file.
@@ -1360,7 +1408,7 @@ function updateDefinitions() {
     processOutput('Starting definition update. Update method is:  '.$UpdateMethod, 'log', 0, TRUE, FALSE, FALSE);
     processOutput('Preparing to install the following Definition Subscriptions:  '.$subText, 'log', 0, FALSE, FALSE, FALSE);
     processOutput('Cleaning update environment.', 'log', 0, TRUE, FALSE, FALSE);
-    // / Remove anything a previous update may have left behind before starting a new one.
+    // / Remove anything an unfinished update may have left behind before starting a new one.
     clean($DefGitDir);
     clean($DefInstallDir);
     discardStagedFile($DefsFile);
@@ -1369,21 +1417,26 @@ function updateDefinitions() {
     if (!$connectionResult) processOutput('Cannot verify network connectivity for definition updates!', 'error', 400, TRUE, TRUE, FALSE);
     else {
       processOutput('Verified network connectivity.', 'log', 0, FALSE, FALSE, FALSE);
-      // / Download the latest definitions from the configured repository.
-      if ($UpdateMethod === 'raw') {
+      // / Clone the configured repository, when git is the configured method.
+      if ($downloadMethod === 'git') $sourceReady = cloneRepository($DefinitionUpdateURL, $DefinitionBranchName, $DefInstallDir);
+      // / A clone that produced nothing falls back to the raw method before the update is given up.
+      if ($downloadMethod === 'git' && !$sourceReady) {
+        processOutput('The git update method produced nothing, falling back to the raw update method.', 'warning', 0, TRUE, TRUE, FALSE);
+        redeclare($downloadMethod, 'raw'); }
+      // / Download each subscribed category by itself, when raw is the configured method or the fallback.
+      if ($downloadMethod === 'raw') {
         processOutput('Creating a folder at:  '.$DefInstallDir, 'log', 0, FALSE, FALSE, FALSE);
-        $sourceReady = @mkdir($DefInstallDir, 0755, TRUE);
+        $sourceReady = makeOwnedDirectory($DefInstallDir);
         if ($sourceReady) foreach ($DefinitionsUpdateSubscriptions as $defSubs) {
           redeclare($defSubFile, $DefInstallDir.$SEP.'ScanCore_'.basename(strval($defSubs)).'.def');
           redeclare($rawDefURL, $DefinitionUpdateURL.'/raw/'.$DefinitionBranchName.'/ScanCore_'.strval($defSubs).'.def');
           processOutput('Attempting download against URL:  '.$rawDefURL, 'log', 0, FALSE, FALSE, FALSE);
           if (!fetchRemoteFile($rawDefURL, $defSubFile)) processOutput('Cannot download the definition subscription:  '.$defSubs, 'error', 410, TRUE, FALSE, FALSE); } }
-      // / Perform the definition update using git, when that is the configured method.
-      if ($UpdateMethod === 'git') $sourceReady = cloneRepository($DefinitionUpdateURL, $DefinitionBranchName, $DefInstallDir);
-      // / Only continue with the update if the previous operation produced a folder.
+      // / Only continue with the update if the download produced a folder.
       if (is_dir($DefInstallDir)) {
-        // / Copy an index.html file into the new folder as document root protection.
-        if (file_exists($RP.$SEP.'index.html')) @copy($RP.$SEP.'index.html', $DefInstallDir.$SEP.'index.html');
+        $sourceObtained = TRUE;
+        // / Protect the new folder with an index.html, where the download did not bring one of its own.
+        if (!file_exists($DefInstallDir.$SEP.'index.html') && file_exists($RP.$SEP.'index.html')) @copy($RP.$SEP.'index.html', $DefInstallDir.$SEP.'index.html');
         // / Remove the git metadata directory, which we never need to keep around.
         if (is_dir($DefGitDir)) clean($DefGitDir);
         // / Combine every subscribed definition file into one body of text.
@@ -1409,7 +1462,7 @@ function updateDefinitions() {
               processOutput('The staged definitions failed verification, the existing definitions were kept because '.$verificationNote.'!', 'error', 440, TRUE, TRUE, FALSE); }
             else {
               processOutput('Verified the staged definitions file.', 'log', 0, TRUE, FALSE, FALSE);
-              // / Retire the working file & move the staged file into its place.
+              // / Move the working file aside & move the staged file into its place.
               $fileSwapped = swapStagedFile($DefsFile);
               if (!$fileSwapped) processOutput('Cannot move the staged definitions into place:  '.$DefsFile, 'error', 430, TRUE, TRUE, FALSE);
               else {
@@ -1418,28 +1471,27 @@ function updateDefinitions() {
                   rollbackStagedFile($DefsFile);
                   processOutput('The installed definitions failed their test & the previous definitions were restored!', 'error', 450, TRUE, TRUE, FALSE); }
                 else {
-                  // / Remove the retired file only once the new one has proven itself.
+                  // / Remove the file that was kept aside only once the new one has proven itself.
                   commitStagedFile($DefsFile);
                   $installedCount = $subCount;
                   $UpdateDefinitionsComplete = TRUE; } } } } } } }
     // / Remove the temporary update directory whether or not the update succeeded.
     clean($DefGitDir);
     clean($DefInstallDir); }
-  // / Report that some subscribed definition files never arrived, even on a good update.
-  if ($subCount !== $subTotal) {
-    $UpdateDefinitionsErrors = TRUE;
-    processOutput('Only '.countWithNoun($subCount, 'file', 'files').' of '.$subTotal.' subscribed definition files were installed.', 'warning', 0, TRUE, TRUE, FALSE); }
+  if ($installedCount !== $subTotal) $UpdateDefinitionsErrors = TRUE;
+  // / Say how many subscribed files arrived, wherever a download got far enough to have any.
+  if ($sourceObtained && $installedCount !== $subTotal) processOutput('Only '.countWithNoun($installedCount, 'file', 'files').' of '.$subTotal.' subscribed definition files were installed.', 'warning', 0, TRUE, TRUE, FALSE);
   discardStagedFile($DefsFile);
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($defSubs, $defSubFile, $subData, $subData1, $subCount, $subTotal, $installedCount, $rawDefURL, $subText, $connectionResult, $sourceReady, $stagingReady, $fileVerified, $fileSwapped, $verificationNote);
+  purgeSensitiveMemory($defSubs, $defSubFile, $subData, $subData1, $subCount, $subTotal, $installedCount, $rawDefURL, $subText, $connectionResult, $sourceReady, $sourceObtained, $stagingReady, $fileVerified, $fileSwapped, $verificationNote, $downloadMethod);
   return array($UpdateDefinitionsComplete, $UpdateDefinitionsErrors); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to backup the configuration file prior to commencing application updates.
 function backupConfig() {
-  global $ConfigFile;
   // / Set variables.
+  global $ConfigFile;
   $ConfigCopied = FALSE;
   $configInc = 0;
   $backupConfigFile = $ConfigFile.'_Backup_'.$configInc.'.php';
@@ -1461,18 +1513,19 @@ function backupConfig() {
 // / -----------------------------------------------------------------------------------
 // / A function to install application updates.
 // / Every subscribed file is downloaded, staged beside its target & verified first.
-// / Nothing installed is moved until the whole set has passed, so a single bad file
-// / cannot leave half an update in place.
-// / The installation is then tested & the retired files are restored if that test fails.
+// / Nothing that is installed is moved until the whole set has passed, so one bad file cannot leave half an update in place.
+// / The installation is then tested, & every file that was moved aside is restored if that test fails.
+// / Returns whether the update was installed & whether any subscribed file was left out of it, in that order.
 function updateApplication() {
-  global $ApplicationUpdates, $ApplicationUpdateURL, $ApplicationUpdateSubscriptions, $InstallDir, $AppInstallDir, $AppGitDir, $UpdateMethod, $SEP, $RP, $ApplicationBranchName;
   // / Set variables.
+  global $ApplicationUpdates, $ApplicationUpdateURL, $ApplicationUpdateSubscriptions, $InstallDir, $AppInstallDir, $AppGitDir, $UpdateMethod, $SEP, $RP, $ApplicationBranchName;
   $UpdateApplicationComplete = $UpdateApplicationErrors = FALSE;
-  $connectionResult = $sourceReady = $configCopied = $stagingFailed = $verificationFailed = FALSE;
-  $swapFailed = $testPerformed = $testPassed = FALSE;
-  $appSubs = $appSubFile = $rawAppURL = $relativeName = $targetFile = $verificationNote = $testNote = '';
-  $stagedTargets = array();
+  $connectionResult = $sourceReady = $sourceObtained = $configCopied = $stagingFailed = $verificationFailed = FALSE;
+  $swapFailed = $testPerformed = $testPassed = $fileVerified = $indexWasDownloaded = FALSE;
+  $appSubs = $appSubFile = $rawAppURL = $relativeName = $targetFile = $stagedTarget = $verificationNote = $testNote = '';
+  $stagedTargets = $newTargets = array();
   $subCount = $installedCount = 0;
+  $downloadMethod = $UpdateMethod;
   $subTotal = count($ApplicationUpdateSubscriptions);
   // / Only perform application updates if they are enabled in the configuration file.
   if (!$ApplicationUpdates) processOutput('Application updates are disabled in the configuration file.', 'warning', 0, TRUE, TRUE, FALSE);
@@ -1482,7 +1535,7 @@ function updateApplication() {
     if (!$configCopied) processOutput('Application update was aborted because the existing configuration file could not be backed up!', 'error', 900, TRUE, TRUE, FALSE);
     else {
       processOutput('Cleaning update environment.', 'log', 0, TRUE, FALSE, FALSE);
-      // / Remove anything a previous update may have left behind before starting a new one.
+      // / Remove anything an unfinished update may have left behind before starting a new one.
       clean($AppGitDir);
       clean($AppInstallDir);
       foreach ($ApplicationUpdateSubscriptions as $appSubs) {
@@ -1493,26 +1546,34 @@ function updateApplication() {
       if (!$connectionResult) processOutput('Cannot verify network connectivity for application updates!', 'error', 700, TRUE, TRUE, FALSE);
       else {
         processOutput('Verified network connectivity.', 'log', 0, FALSE, FALSE, FALSE);
-        // / Download the latest application files from the configured repository.
-        if ($UpdateMethod === 'raw') {
+        // / Clone the configured repository, when git is the configured method.
+        if ($downloadMethod === 'git') $sourceReady = cloneRepository($ApplicationUpdateURL, $ApplicationBranchName, $AppInstallDir);
+        // / A clone that produced nothing falls back to the raw method before the update is given up.
+        if ($downloadMethod === 'git' && !$sourceReady) {
+          processOutput('The git update method produced nothing, falling back to the raw update method.', 'warning', 0, TRUE, TRUE, FALSE);
+          redeclare($downloadMethod, 'raw'); }
+        // / Download each subscribed file by itself, when raw is the configured method or the fallback.
+        if ($downloadMethod === 'raw') {
           processOutput('Creating a folder at:  '.$AppInstallDir, 'log', 0, FALSE, FALSE, FALSE);
-          $sourceReady = @mkdir($AppInstallDir, 0755, TRUE);
+          $sourceReady = makeOwnedDirectory($AppInstallDir);
           if ($sourceReady) foreach ($ApplicationUpdateSubscriptions as $appSubs) {
             redeclare($relativeName, str_replace('/', $SEP, strval($appSubs)));
             redeclare($appSubFile, $AppInstallDir.$SEP.$relativeName);
             redeclare($rawAppURL, $ApplicationUpdateURL.'/raw/'.$ApplicationBranchName.'/'.strval($appSubs));
-            if (!is_dir(dirname($appSubFile))) @mkdir(dirname($appSubFile), 0755, TRUE);
-            processOutput('Attempting download against URL:  '.$rawAppURL, 'log', 0, FALSE, FALSE, FALSE);
-            if (!fetchRemoteFile($rawAppURL, $appSubFile)) processOutput('Cannot download the application file:  '.$appSubs, 'error', 710, TRUE, FALSE, FALSE); } }
-        // / Perform the application update using git, when that is the configured method.
-        if ($UpdateMethod === 'git') $sourceReady = cloneRepository($ApplicationUpdateURL, $ApplicationBranchName, $AppInstallDir);
-        // / Only continue with the update if the previous operation produced a folder.
+            // / A subscription that would be written outside the temporary folder is never downloaded.
+            if (!str_contains($relativeName, '..')) {
+              makeOwnedDirectory(dirname($appSubFile));
+              processOutput('Attempting download against URL:  '.$rawAppURL, 'log', 0, FALSE, FALSE, FALSE);
+              if (!fetchRemoteFile($rawAppURL, $appSubFile)) processOutput('Cannot download the application file:  '.$appSubs, 'error', 710, TRUE, FALSE, FALSE); } } }
+        // / Only continue with the update if the download produced a folder.
         if (is_dir($AppInstallDir)) {
-          // / Copy an index.html file into the new folder as document root protection.
-          if (file_exists($RP.$SEP.'index.html')) @copy($RP.$SEP.'index.html', $AppInstallDir.$SEP.'index.html');
+          $sourceObtained = TRUE;
+          // / Note whether the download brought an index.html, then protect the new folder with the installed one where it did not.
+          $indexWasDownloaded = file_exists($AppInstallDir.$SEP.'index.html');
+          if (!$indexWasDownloaded && file_exists($RP.$SEP.'index.html')) @copy($RP.$SEP.'index.html', $AppInstallDir.$SEP.'index.html');
           // / Remove the git metadata directory, which we never need to keep around.
           if (is_dir($AppGitDir)) clean($AppGitDir);
-          // / Stage every subscribed file beside its target. Nothing installed moves yet.
+          // / Stage every subscribed file beside its target, before anything that is installed is moved.
           foreach ($ApplicationUpdateSubscriptions as $appSubs) {
             redeclare($relativeName, str_replace('/', $SEP, strval($appSubs)));
             redeclare($appSubFile, $AppInstallDir.$SEP.$relativeName);
@@ -1522,7 +1583,10 @@ function updateApplication() {
               $stagingFailed = TRUE;
               processOutput('Refused an application subscription that points outside the installation directory:  '.$appSubs, 'error', 730, TRUE, TRUE, FALSE); }
             else {
-              if (!file_exists($appSubFile)) $stagingFailed = TRUE;
+              // / The index.html that protects the new folder is not one that the update brought.
+              if (!file_exists($appSubFile) or ($relativeName === 'index.html' && !$indexWasDownloaded)) {
+                $stagingFailed = TRUE;
+                processOutput('The update does not hold the subscribed application file:  '.$appSubs, 'warning', 0, TRUE, TRUE, FALSE); }
               else {
                 $subCount++;
                 processOutput('Staging Application file:  '.$targetFile.'.new', 'log', 0, FALSE, FALSE, FALSE);
@@ -1541,9 +1605,11 @@ function updateApplication() {
             processOutput('The application update was abandoned before any installed file was touched.', 'warning', 0, TRUE, TRUE, FALSE); }
           else {
             processOutput('Verified '.countWithNoun(count($stagedTargets), 'staged file', 'staged files').'.', 'log', 0, TRUE, FALSE, FALSE);
-            // / Retire each installed file & move its staged replacement into place.
+            // / Move each installed file aside & move its staged replacement into place.
             foreach ($stagedTargets as $stagedTarget) {
               processOutput('Installing Application file:  '.$stagedTarget, 'log', 0, FALSE, FALSE, FALSE);
+              // / A file that the update brings for the first time is remembered, because nothing can be put back in its place.
+              if (!file_exists($stagedTarget)) $newTargets[] = $stagedTarget;
               if (!swapStagedFile($stagedTarget)) {
                 $swapFailed = TRUE;
                 processOutput('Cannot install the application file:  '.$stagedTarget, 'error', 720, TRUE, TRUE, FALSE); }
@@ -1551,27 +1617,28 @@ function updateApplication() {
             // / Test what is now installed by asking the new core for its version.
             list($testPerformed, $testPassed, $testNote) = testInstalledApplication();
             if (!$testPerformed) processOutput('Cannot test the installed application, continuing without that check:  '.$testNote, 'warning', 0, TRUE, FALSE, FALSE);
-            // / Put every retired file back if the installation no longer runs.
+            // / Put every file back if the installation does not run.
             if ($swapFailed or ($testPerformed && !$testPassed)) {
               foreach ($stagedTargets as $stagedTarget) {
                 rollbackStagedFile($stagedTarget);
                 discardStagedFile($stagedTarget); }
+              // / A file that the update brought for the first time is removed, so the installation is left as it was found.
+              foreach ($newTargets as $stagedTarget) if (file_exists($stagedTarget)) @unlink($stagedTarget);
               $installedCount = 0;
               processOutput('The updated application failed its test & the previous application was restored:  '.$testNote, 'error', 750, TRUE, TRUE, FALSE); }
             else {
-              // / Remove the retired files only once the new application has proven itself.
+              // / Remove the files that were kept aside only once the new application has proven itself.
               foreach ($stagedTargets as $stagedTarget) commitStagedFile($stagedTarget);
               if ($testPassed) processOutput('Tested the installed application.', 'log', 0, TRUE, FALSE, FALSE);
-              $UpdateApplicationComplete = TRUE; } } } }
-      // / Remove the temporary update directory whether or not the update succeeded.
-      clean($AppGitDir);
-      clean($AppInstallDir); } }
-  // / Report a partial result, even when the files that did arrive installed cleanly.
-  if ($installedCount !== $subTotal) {
-    $UpdateApplicationErrors = TRUE;
-    processOutput('Only '.countWithNoun($installedCount, 'file', 'files').' of '.$subTotal.' subscribed application files were installed.', 'warning', 0, TRUE, TRUE, FALSE); }
+              $UpdateApplicationComplete = TRUE; } } }
+        // / Remove the temporary update directory whether or not the update succeeded.
+        clean($AppGitDir);
+        clean($AppInstallDir); } } }
+  if ($installedCount !== $subTotal) $UpdateApplicationErrors = TRUE;
+  // / Say how many subscribed files were installed, wherever a download got far enough to have any.
+  if ($sourceObtained && $installedCount !== $subTotal) processOutput('Only '.countWithNoun($installedCount, 'file', 'files').' of '.$subTotal.' subscribed application files were installed.', 'warning', 0, TRUE, TRUE, FALSE);
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($appSubs, $appSubFile, $rawAppURL, $relativeName, $targetFile, $stagedTargets, $stagedTarget, $subCount, $subTotal, $installedCount, $connectionResult, $sourceReady, $configCopied, $stagingFailed, $verificationFailed, $swapFailed, $testPerformed, $testPassed, $testNote, $verificationNote, $fileVerified);
+  purgeSensitiveMemory($appSubs, $appSubFile, $rawAppURL, $relativeName, $targetFile, $stagedTargets, $newTargets, $stagedTarget, $subCount, $subTotal, $installedCount, $connectionResult, $sourceReady, $sourceObtained, $configCopied, $stagingFailed, $verificationFailed, $swapFailed, $testPerformed, $testPassed, $testNote, $verificationNote, $fileVerified, $downloadMethod, $indexWasDownloaded);
   return array($UpdateApplicationComplete, $UpdateApplicationErrors); }
 // / -----------------------------------------------------------------------------------
 
@@ -1589,12 +1656,10 @@ function countWithNoun($itemCount, $singularNoun, $pluralNoun) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to say whether a named classifier is switched on in the configuration.
-// / The configuration names a classifier the way a person would write it, such as SCAD
-// / or Document, while a definition record names its type in lower case. The comparison
-// / is therefore case insensitive so neither side has to know about the other.
+// / A name is compared without regard to case, so SCAD in the configuration is scad in the classifier definitions.
 function classifierIsEnabled($classifierName) {
-  global $EnabledClassifiers;
   // / Set variables.
+  global $EnabledClassifiers;
   $ClassifierEnabled = FALSE;
   $wantedName = strtolower(trim(strval($classifierName)));
   if (is_array($EnabledClassifiers)) foreach ($EnabledClassifiers as $enabledEntry) {
@@ -1655,157 +1720,216 @@ function splitDefinitionList($listText) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
+// / A function to say which kind of record a line of the classifier definitions file holds.
+// / Returns embed, type, magic, lang or handler, or an empty string for a blank line or a comment.
+function classifierRecordKind($recordBody) {
+  // / Set variables.
+  $RecordKind = '';
+  $keywordKind = '';
+  if ($recordBody !== '' && substr($recordBody, 0, 1) !== '#') {
+    // / A record that opens with none of the four keywords is a handler record, which opens with a type.
+    $RecordKind = 'handler';
+    foreach (array('embed', 'type', 'magic', 'lang') as $keywordKind) if (substr($recordBody, 0, strlen($keywordKind) + 1) === $keywordKind.' ') $RecordKind = $keywordKind; }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($keywordKind, $recordBody);
+  return $RecordKind; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to split a classifier record at its equals sign.
+// / The name sits between the keyword, whose length is given, & the equals sign.
+// / Returns the name & the text after the equals sign, in that order, or two empty strings where there is no equals sign.
+function splitClassifierRecord($recordBody, $keywordLength) {
+  // / Set variables.
+  $RecordName = $RecordText = '';
+  $equalsPosition = strpos($recordBody, '=');
+  if ($equalsPosition !== FALSE) {
+    $RecordName = trim(substr($recordBody, $keywordLength, $equalsPosition - $keywordLength));
+    $RecordText = trim(substr($recordBody, $equalsPosition + 1)); }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($equalsPosition, $recordBody, $keywordLength);
+  return array($RecordName, $RecordText); }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to read a comma separated run of file extensions.
+// / Returns each extension in lower case, with the empty ones left out.
+function parseExtensionList($extensionText) {
+  // / Set variables.
+  $ExtensionList = array();
+  $extensionEntry = '';
+  foreach (explode(',', $extensionText) as $extensionEntry) if (trim($extensionEntry) !== '') $ExtensionList[] = strtolower(trim($extensionEntry));
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($extensionEntry, $extensionText);
+  return $ExtensionList; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to read the byte signatures a magic record declares.
+// / Each one is a decimal offset, a colon & hexadecimal bytes.
+// / A signature has to be whole bytes, so one with an odd number of digits is left out.
+function parseMagicSignatures($signatureText) {
+  // / Set variables.
+  $SignatureList = array();
+  $signaturePair = $magicBytes = '';
+  $colonPosition = FALSE;
+  foreach (explode(',', $signatureText) as $signaturePair) {
+    redeclare($colonPosition, strpos($signaturePair, ':'));
+    if ($colonPosition !== FALSE) {
+      redeclare($magicBytes, strtolower(trim(substr($signaturePair, $colonPosition + 1))));
+      if ($magicBytes !== '' && strlen($magicBytes) % 2 === 0 && preg_match('/^[0-9a-f]+$/', $magicBytes) === 1) $SignatureList[] = array('offset' => intval(trim(substr($signaturePair, 0, $colonPosition))), 'bytes' => $magicBytes); } }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($signaturePair, $magicBytes, $colonPosition, $signatureText);
+  return $SignatureList; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to read the handlers a handler record declares.
+// / A handler is a token followed by its capabilities in brackets.
+// / A quoted token keeps whatever whitespace & punctuation it arrived with.
+// / Returns the handlers & the number of members that could not be read, in that order.
+function parseHandlerMembers($handlerText) {
+  // / Set variables.
+  $HandlerList = array();
+  $MalformedMembers = 0;
+  $handlerMember = array();
+  $handlerToken = $handlerCapabilities = '';
+  $bracketPosition = FALSE;
+  foreach (splitDefinitionList($handlerText) as $handlerMember) {
+    // / Split the trailing capability list away from the handler token itself.
+    redeclare($bracketPosition, strrpos($handlerMember['text'], '('));
+    redeclare($handlerToken, '');
+    redeclare($handlerCapabilities, '');
+    if ($bracketPosition !== FALSE) {
+      $handlerToken = rtrim(substr($handlerMember['text'], 0, $bracketPosition));
+      $handlerCapabilities = trim(rtrim(trim(substr($handlerMember['text'], $bracketPosition + 1)), ')'));
+      if (!$handlerMember['quoted']) $handlerToken = trim($handlerToken);
+      else $handlerToken = trim($handlerToken, '"'); }
+    if ($handlerToken === '' or $handlerCapabilities === '') $MalformedMembers++;
+    else $HandlerList[] = array('token' => $handlerToken, 'capabilities' => $handlerCapabilities, 'literal' => $handlerMember['quoted']); }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($handlerMember, $handlerToken, $handlerCapabilities, $bracketPosition, $handlerText);
+  return array($HandlerList, $MalformedMembers); }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to read the name, the confidence & the signatures an embed record declares.
+// / The confidence is written in brackets after the name, & is medium where none is written.
+// / Returns the name, the confidence & the signatures, in that order.
+function parseEmbedRecord($recordBody) {
+  // / Set variables.
+  $EmbedName = $embedText = '';
+  $EmbedConfidence = 'medium';
+  $SignatureList = array();
+  $embedParts = $signatureMember = array();
+  list($EmbedName, $embedText) = splitClassifierRecord($recordBody, 6);
+  if (preg_match('/^(.+)\((high|medium|low)\)$/i', $EmbedName, $embedParts)) {
+    $EmbedName = trim($embedParts[1]);
+    $EmbedConfidence = strtolower($embedParts[2]); }
+  foreach (splitDefinitionList($embedText) as $signatureMember) if ($signatureMember['text'] !== '') $SignatureList[] = decodeDefinitionValue($signatureMember['text']);
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($embedText, $embedParts, $signatureMember, $recordBody);
+  return array($EmbedName, $EmbedConfidence, $SignatureList); }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
 // / A function to read the classifier definitions file into a usable structure.
 // / A classifier describes what a file is & what it is able to reach out to.
 // / It never describes a threat, so nothing here is ever reported as an infection.
+// / A record that belongs to a classifier that is not enabled is never loaded, so it costs nothing to scan for.
+// / Returns whether any record was loaded, the classifiers & the length of the longest token or signature, in that order.
 function loadClassifiers($ClassifierFile) {
-  global $EnabledClassifiers;
   // / Set variables.
+  global $EnabledClassifiers;
   $ClassifiersLoaded = FALSE;
   $Classifiers = array('types' => array(), 'languages' => array(), 'handlers' => array(), 'magic' => array(), 'embeds' => array());
   $ClassifierLongestToken = 0;
-  $rawLines = array();
-  $recordCount = $malformedCount = $skippedCount = 0;
-  $keywordEnd = $equalsPosition = $colonPosition = $bracketPosition = 0;
-  $recordBody = $typeName = $languageName = $extensionText = $signatureText = '';
-  $handlerMembers = $signatureMembers = $extensionList = array();
-  $handlerToken = $handlerCapabilities = $signaturePair = $magicBytes = '';
-  $signatureList = $embedParts = array();
-  $magicOffset = 0;
-  $embedName = $embedConfidence = '';
+  $rawLines = $recordList = $signatureMembers = $handlerEntry = $signatureMember = array();
+  $rawLine = $recordBody = $recordKind = $recordName = $recordText = $embedConfidence = $embedSignature = $enabledName = '';
+  $recordCount = $malformedCount = $skippedCount = $malformedMembers = 0;
+  $colonPosition = $keywordEnd = FALSE;
   if (!file_exists($ClassifierFile)) processOutput('Cannot load the classifier definitions file, content classification is disabled:  '.$ClassifierFile, 'error', 520, TRUE, FALSE, FALSE);
   else {
     $rawLines = file($ClassifierFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
     if (!is_array($rawLines)) $rawLines = array();
     foreach ($rawLines as $rawLine) {
       redeclare($recordBody, trim($rawLine));
+      redeclare($recordKind, classifierRecordKind($recordBody));
+      // / A type record maps a type name onto the extensions that type covers.
+      if ($recordKind === 'type') {
+        list($recordName, $recordText) = splitClassifierRecord($recordBody, 5);
+        redeclare($recordList, parseExtensionList($recordText));
+        if ($recordName === '' or count($recordList) === 0) $malformedCount++;
+        else {
+          $Classifiers['types'][strtolower($recordName)] = $recordList;
+          $recordCount++; } }
+      // / A magic record declares the bytes that identify a type whatever its name.
+      if ($recordKind === 'magic') {
+        list($recordName, $recordText) = splitClassifierRecord($recordBody, 6);
+        redeclare($recordList, parseMagicSignatures($recordText));
+        if ($recordName === '' or count($recordList) === 0) $malformedCount++;
+        else {
+          if (!classifierIsEnabled($recordName)) $skippedCount++;
+          else {
+            $Classifiers['magic'][strtolower($recordName)] = $recordList;
+            $recordCount++; } } }
+      // / A language record declares an executable language & how to recognize it.
+      // / Its extensions sit before the first colon & its signatures after it.
+      if ($recordKind === 'lang') {
+        list($recordName, $recordText) = splitClassifierRecord($recordBody, 5);
+        redeclare($colonPosition, strpos($recordText, ':'));
+        redeclare($recordList, parseExtensionList($colonPosition === FALSE ? $recordText : substr($recordText, 0, $colonPosition)));
+        redeclare($signatureMembers, splitDefinitionList($colonPosition === FALSE ? '' : trim(substr($recordText, $colonPosition + 1))));
+        if ($recordName === '') $malformedCount++;
+        else {
+          if (!classifierIsEnabled('Language')) $skippedCount++;
+          else {
+            $Classifiers['languages'][] = array('name' => $recordName, 'extensions' => $recordList, 'signatures' => $signatureMembers);
+            foreach ($signatureMembers as $signatureMember) if (strlen($signatureMember['text']) > $ClassifierLongestToken) $ClassifierLongestToken = strlen($signatureMember['text']);
+            $recordCount++; } } }
+      // / A handler record opens with the type it applies to, & every handler in it counts as a record.
+      if ($recordKind === 'handler') {
+        redeclare($keywordEnd, strpos($recordBody, ' '));
+        redeclare($recordName, $keywordEnd === FALSE ? '' : strtolower(trim(substr($recordBody, 0, $keywordEnd))));
+        redeclare($recordText, $keywordEnd === FALSE ? '' : trim(substr($recordBody, $keywordEnd + 1)));
+        list($recordList, $malformedMembers) = parseHandlerMembers($recordText);
+        if ($recordName === '' or (count($recordList) + $malformedMembers) === 0) $malformedCount++;
+        else {
+          if (!classifierIsEnabled($recordName)) $skippedCount++;
+          else {
+            if (!isset($Classifiers['handlers'][$recordName])) $Classifiers['handlers'][$recordName] = array();
+            $malformedCount = $malformedCount + $malformedMembers;
+            foreach ($recordList as $handlerEntry) {
+              $Classifiers['handlers'][$recordName][] = $handlerEntry;
+              if (strlen($handlerEntry['token']) > $ClassifierLongestToken) $ClassifierLongestToken = strlen($handlerEntry['token']);
+              $recordCount++; } } } }
       // / An embed record declares code that has no business inside an image.
-      if (substr($recordBody, 0, 6) === 'embed ') {
-        redeclare($equalsPosition, strpos($recordBody, '='));
-        if ($equalsPosition === FALSE) $malformedCount++;
+      // / It is loaded whichever classifiers are enabled, because image inspection is switched on by itself.
+      if ($recordKind === 'embed') {
+        list($recordName, $embedConfidence, $recordList) = parseEmbedRecord($recordBody);
+        if ($recordName === '' or count($recordList) === 0) $malformedCount++;
         else {
-          redeclare($embedName, trim(substr($recordBody, 6, $equalsPosition - 6)));
-          redeclare($embedConfidence, 'medium');
-          if (preg_match('/^(.+)\((high|medium|low)\)$/i', $embedName, $embedParts)) {
-            $embedName = trim($embedParts[1]);
-            $embedConfidence = strtolower($embedParts[2]); }
-          redeclare($signatureList, array());
-          foreach (splitDefinitionList(trim(substr($recordBody, $equalsPosition + 1))) as $signatureMember) if ($signatureMember['text'] !== '') $signatureList[] = decodeDefinitionValue($signatureMember['text']);
-          if ($embedName === '' or count($signatureList) === 0) $malformedCount++;
-          else {
-            $Classifiers['embeds'][] = array('name' => $embedName, 'confidence' => $embedConfidence, 'signatures' => $signatureList);
-            $recordCount++; } }
-        // / The record is finished with, so nothing below may read it as a handler.
-        redeclare($recordBody, ''); }
-      // / Skip a blank line & skip a comment line, neither of which declares anything.
-      if ($recordBody !== '' && substr($recordBody, 0, 1) !== '#') {
-        // / A type record maps a type name onto the extensions that type covers.
-        if (substr($recordBody, 0, 5) === 'type ') {
-          redeclare($equalsPosition, strpos($recordBody, '='));
-          if ($equalsPosition === FALSE) $malformedCount++;
-          else {
-            redeclare($typeName, strtolower(trim(substr($recordBody, 5, $equalsPosition - 5))));
-            redeclare($extensionText, trim(substr($recordBody, $equalsPosition + 1)));
-            redeclare($extensionList, array());
-            foreach (explode(',', $extensionText) as $extensionEntry) if (trim($extensionEntry) !== '') $extensionList[] = strtolower(trim($extensionEntry));
-            if ($typeName === '' or count($extensionList) === 0) $malformedCount++;
-            else {
-              $Classifiers['types'][$typeName] = $extensionList;
-              $recordCount++; } } }
-        else {
-          // / A magic record declares the bytes that identify a type whatever its name.
-          if (substr($recordBody, 0, 6) === 'magic ') {
-            redeclare($equalsPosition, strpos($recordBody, '='));
-            if ($equalsPosition === FALSE) $malformedCount++;
-            else {
-              redeclare($typeName, strtolower(trim(substr($recordBody, 6, $equalsPosition - 6))));
-              redeclare($signatureList, array());
-              foreach (explode(',', trim(substr($recordBody, $equalsPosition + 1))) as $signaturePair) {
-                redeclare($colonPosition, strpos($signaturePair, ':'));
-                if ($colonPosition !== FALSE) {
-                  redeclare($magicOffset, intval(trim(substr($signaturePair, 0, $colonPosition))));
-                  redeclare($magicBytes, strtolower(trim(substr($signaturePair, $colonPosition + 1))));
-                  // / A signature has to be whole bytes, so an odd number of digits is refused.
-                  if ($magicBytes !== '' && strlen($magicBytes) % 2 === 0 && preg_match('/^[0-9A-Fa-f]+$/', $magicBytes) === 1) $signatureList[] = array('offset' => $magicOffset, 'bytes' => $magicBytes); } }
-              if ($typeName === '' or count($signatureList) === 0) $malformedCount++;
-              else {
-                if (!classifierIsEnabled($typeName)) $skippedCount++;
-                else {
-                  $Classifiers['magic'][$typeName] = $signatureList;
-                  $recordCount++; } } } }
-          else {
-          // / A language record declares an executable language & how to recognize it.
-          if (substr($recordBody, 0, 5) === 'lang ') {
-            redeclare($equalsPosition, strpos($recordBody, '='));
-            redeclare($colonPosition, strpos($recordBody, ':', $equalsPosition === FALSE ? 0 : $equalsPosition));
-            if ($equalsPosition === FALSE) $malformedCount++;
-            else {
-              redeclare($languageName, trim(substr($recordBody, 5, $equalsPosition - 5)));
-              if ($colonPosition === FALSE) {
-                redeclare($extensionText, trim(substr($recordBody, $equalsPosition + 1)));
-                redeclare($signatureText, ''); }
-              else {
-                redeclare($extensionText, trim(substr($recordBody, $equalsPosition + 1, $colonPosition - $equalsPosition - 1)));
-                redeclare($signatureText, trim(substr($recordBody, $colonPosition + 1))); }
-              redeclare($extensionList, array());
-              foreach (explode(',', $extensionText) as $extensionEntry) if (trim($extensionEntry) !== '') $extensionList[] = strtolower(trim($extensionEntry));
-              redeclare($signatureMembers, splitDefinitionList($signatureText));
-              if ($languageName === '') $malformedCount++;
-              else {
-                // / A disabled classifier is never loaded, so it costs nothing to scan for.
-                if (!classifierIsEnabled('Language')) $skippedCount++;
-                else {
-                $Classifiers['languages'][] = array('name' => $languageName, 'extensions' => $extensionList, 'signatures' => $signatureMembers);
-                foreach ($signatureMembers as $signatureMember) if (strlen($signatureMember['text']) > $ClassifierLongestToken) $ClassifierLongestToken = strlen($signatureMember['text']);
-                $recordCount++; } } } }
-          else {
-            // / Anything else is a handler record, which opens with the type it applies to.
-            redeclare($keywordEnd, strpos($recordBody, ' '));
-            if ($keywordEnd === FALSE) $malformedCount++;
-            else {
-              redeclare($typeName, strtolower(trim(substr($recordBody, 0, $keywordEnd))));
-              redeclare($handlerMembers, splitDefinitionList(trim(substr($recordBody, $keywordEnd + 1))));
-              if ($typeName === '' or count($handlerMembers) === 0) $malformedCount++;
-              else {
-                // / A disabled classifier is never loaded, so it costs nothing to scan for.
-                if (!classifierIsEnabled($typeName)) $skippedCount++;
-                else {
-                if (!isset($Classifiers['handlers'][$typeName])) $Classifiers['handlers'][$typeName] = array();
-                foreach ($handlerMembers as $handlerMember) {
-                  // / Split the trailing capability list away from the handler token itself.
-                  redeclare($bracketPosition, strrpos($handlerMember['text'], '('));
-                  redeclare($handlerToken, '');
-                  redeclare($handlerCapabilities, '');
-                  if ($bracketPosition === FALSE) $malformedCount++;
-                  else {
-                    $handlerToken = rtrim(substr($handlerMember['text'], 0, $bracketPosition));
-                    $handlerCapabilities = trim(rtrim(trim(substr($handlerMember['text'], $bracketPosition + 1)), ')'));
-                    // / A quoted token keeps whatever whitespace & punctuation it arrived with.
-                    if (!$handlerMember['quoted']) $handlerToken = trim($handlerToken);
-                    else $handlerToken = trim($handlerToken, '"');
-                    if ($handlerToken === '' or $handlerCapabilities === '') $malformedCount++;
-                    else {
-                      $Classifiers['handlers'][$typeName][] = array('token' => $handlerToken, 'capabilities' => $handlerCapabilities, 'literal' => $handlerMember['quoted']);
-                      if (strlen($handlerToken) > $ClassifierLongestToken) $ClassifierLongestToken = strlen($handlerToken);
-                      $recordCount++; } } } } } } } } } } }
-    processOutput('Loaded '.$recordCount.' classifier records.', 'log', 0, FALSE, FALSE, FALSE);
+          $Classifiers['embeds'][] = array('name' => $recordName, 'confidence' => $embedConfidence, 'signatures' => $recordList);
+          foreach ($recordList as $embedSignature) if (strlen($embedSignature) > $ClassifierLongestToken) $ClassifierLongestToken = strlen($embedSignature);
+          $recordCount++; } } }
+    processOutput('Loaded '.countWithNoun($recordCount, 'classifier record', 'classifier records').'.', 'log', 0, FALSE, FALSE, FALSE);
     // / Say plainly how much was left out, so a quiet classifier is never a mystery.
-    if ($skippedCount > 0) processOutput('Skipped '.$skippedCount.' classifier records belonging to classifiers that are not enabled.', 'log', 0, TRUE, FALSE, FALSE);
-    if ($malformedCount > 0) processOutput('Ignored '.$malformedCount.' malformed classifier records.', 'warning', 0, TRUE, FALSE, FALSE);
+    if ($skippedCount > 0) processOutput('Skipped '.countWithNoun($skippedCount, 'classifier record', 'classifier records').' of classifiers that are not enabled.', 'log', 0, TRUE, FALSE, FALSE);
+    if ($malformedCount > 0) processOutput('Ignored '.countWithNoun($malformedCount, 'malformed classifier record', 'malformed classifier records').'.', 'warning', 0, TRUE, FALSE, FALSE);
     // / Report a configured classifier that this definitions file knows nothing about.
     foreach ($EnabledClassifiers as $enabledName) if (strtolower(trim(strval($enabledName))) !== 'language') {
       if (!isset($Classifiers['handlers'][strtolower(trim(strval($enabledName)))])) processOutput('The enabled classifier named '.$enabledName.' has no handlers declared in the classifier definitions file.', 'warning', 0, TRUE, FALSE, FALSE); }
     if ($recordCount < 1) processOutput('The classifier definitions file contains no usable records:  '.$ClassifierFile, 'error', 530, TRUE, FALSE, FALSE);
     else $ClassifiersLoaded = TRUE; }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($rawLines, $rawLine, $recordBody, $typeName, $languageName, $extensionText, $signatureText, $handlerMembers, $signatureMembers, $extensionList, $extensionEntry, $handlerMember, $signatureMember, $handlerToken, $handlerCapabilities, $recordCount, $malformedCount, $skippedCount, $keywordEnd, $equalsPosition, $colonPosition, $bracketPosition, $signatureList, $signaturePair, $magicOffset, $magicBytes, $embedParts, $embedName, $embedConfidence, $enabledName);
+  purgeSensitiveMemory($rawLines, $rawLine, $recordBody, $recordKind, $recordName, $recordText, $recordList, $signatureMembers, $signatureMember, $handlerEntry, $embedConfidence, $embedSignature, $enabledName, $recordCount, $malformedCount, $skippedCount, $malformedMembers, $colonPosition, $keywordEnd);
   return array($ClassifiersLoaded, $Classifiers, $ClassifierLongestToken); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to step past whitespace & comments while looking ahead from a token.
 // / OpenSCAD treats a comment as a token separator, so surface/**/("file") is a call.
-// / A lookahead that stopped at the first comment character missed exactly that form.
+// / Returns the position of the first character that is neither, or the lookahead limit where none is found.
 function skipToMeaningfulCharacter($haystack, $startPosition, $lookaheadLimit) {
   // / Set variables.
   $MeaningfulPosition = $startPosition;
@@ -1974,8 +2098,7 @@ function describeHandlerHits($handlerHits) {
   $tokenText = '';
   foreach ($handlerHits as $hitEntry) {
     if (!in_array($hitEntry['type'], $typeList, TRUE)) $typeList[] = $hitEntry['type'];
-    // / Name the container entry a handler was found in, because a document keeps its
-    // / interesting part in a compressed member rather than in the container itself.
+    // / A handler that was found inside a container names the member it was found in.
     if (isset($hitEntry['entry']) && $hitEntry['entry'] !== '') redeclare($tokenText, $hitEntry['token'].'('.$hitEntry['capabilities'].') in '.$hitEntry['entry']);
     else redeclare($tokenText, $hitEntry['token'].'('.$hitEntry['capabilities'].')');
     // / Two types may declare the same handler, so report the handler once.
@@ -1987,24 +2110,9 @@ function describeHandlerHits($handlerHits) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to read the opening bytes of a file, used for magic identification.
-function readFileHeader($file, $headerLength) {
-  // / Set variables.
-  $FileHeader = '';
-  $handle = @fopen($file, 'rb');
-  if ($handle !== FALSE) {
-    $FileHeader = strval(@fread($handle, $headerLength));
-    fclose($handle); }
-  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($handle, $file, $headerLength);
-  return $FileHeader; }
-// / -----------------------------------------------------------------------------------
-
-// / -----------------------------------------------------------------------------------
-// / A function to name the type whose magic signature the supplied header carries.
-// / Every declared offset must match, because a single common byte identifies nothing.
-// / This is what tells an MPEG transport stream apart from a TypeScript source, since
-// / both are named .ts & only one of them is a stream.
+// / A function to name the type whose magic signature the opening bytes of a file carry.
+// / Every offset that a signature declares must match, because one common byte identifies nothing.
+// / A signature tells two formats that share an extension apart, such as a transport stream & a TypeScript source.
 function magicTypeFor($Classifiers, $fileHeader) {
   // / Set variables.
   $MagicType = '';
@@ -2042,17 +2150,83 @@ function archiveEntryIsInteresting($entryName) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to render a file or member name safely into a report line.
-// / Control characters are escaped so a hostile name cannot forge a line of its own.
-// / A very long name is shortened so one member cannot flood the report.
+// / A function to render the path of a scanned file or folder safely into a report line.
+// / A control character is written as the escape that names it, so a hostile name cannot forge a line of its own.
+// / A path is never shortened, because a caller finds its file in a line by the whole path that it handed over.
+function printablePath($path) {
+  // / Set variables.
+  $PrintablePath = strval($path);
+  if (preg_match('/[\x00-\x1F\x7F]/', $PrintablePath)) $PrintablePath = preg_replace_callback('/[\x00-\x1F\x7F]/', function($byteMatch) { return sprintf('\\x%02x', ord($byteMatch[0])); }, $PrintablePath);
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($path);
+  return $PrintablePath; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to render the name of a container member, or any other text a file supplied, safely into a report line.
+// / A control character is escaped, as it is in a path.
+// / A name longer than 255 bytes is shortened, so one member cannot flood the report.
 function printableName($name) {
   // / Set variables.
   $PrintableName = strval($name);
   if (strlen($PrintableName) > 255) $PrintableName = substr($PrintableName, 0, 252).'...';
-  if (preg_match('/[\x00-\x1F\x7F]/', $PrintableName)) $PrintableName = preg_replace_callback('/[\x00-\x1F\x7F]/', function($byteMatch) { return sprintf('\\x%02x', ord($byteMatch[0])); }, $PrintableName);
+  $PrintableName = printablePath($PrintableName);
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
   purgeSensitiveMemory($name);
   return $PrintableName; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to read a 32 bit number as the unsigned number a file format means by it.
+// / An interpreter whose integers are 32 bits wide hands the upper half of that range back as negative numbers.
+function unsignedLong($signedLong) {
+  // / Set variables.
+  $UnsignedLong = $signedLong;
+  if ($signedLong < 0) $UnsignedLong = $signedLong + 4294967296;
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($signedLong);
+  return $UnsignedLong; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to read an unsigned 64 bit number from eight bytes.
+// / The bytes are least significant first, as a zip writes them, unless the caller says otherwise, as a tar does.
+// / It is read as two halves, so it reads the same on an interpreter whose integers are 32 bits wide.
+// / A number too large for an integer comes back as a float & never wraps around to a negative one.
+function readUnsigned64($eightBytes, $mostSignificantFirst) {
+  // / Set variables.
+  $Unsigned64 = 0;
+  $halfWords = array();
+  if (strlen($eightBytes) === 8) {
+    $halfWords = unpack($mostSignificantFirst ? 'Nhigh/Nlow' : 'Vlow/Vhigh', $eightBytes);
+    $Unsigned64 = (unsignedLong($halfWords['high']) * 4294967296) + unsignedLong($halfWords['low']); }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($halfWords, $eightBytes, $mostSignificantFirst);
+  return $Unsigned64; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to say whether data expanded by more than a ratio allows.
+// / Returns TRUE where the expanded size, divided by the stored size & rounded down, is more than the ratio.
+// / The sizes are multiplied & never divided, so a size too large for an integer cannot stop the comparison.
+function expansionExceeds($expandedSize, $storedSize, $ratioLimit) {
+  // / Set variables.
+  $ExpansionExceeds = FALSE;
+  if ($storedSize > 0 && $expandedSize >= ($storedSize * ($ratioLimit + 1))) $ExpansionExceeds = TRUE;
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($expandedSize, $storedSize, $ratioLimit);
+  return $ExpansionExceeds; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to write a number of bytes as a whole number, however large it is.
+// / A number too large for an integer is a float, which would otherwise be written with an exponent.
+function wholeNumberText($byteCount) {
+  // / Set variables.
+  $WholeNumberText = is_float($byteCount) ? number_format($byteCount, 0, '', '') : strval($byteCount);
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($byteCount);
+  return $WholeNumberText; }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
@@ -2125,7 +2299,8 @@ function openMemoryStream($streamData) {
 // / -----------------------------------------------------------------------------------
 // / A function to inflate a compressed block held in memory, up to an output limit.
 // / The input is fed in small pieces so one call can never produce an unbounded result.
-// / The stream ended flag is FALSE when the limit stopped the work before the data did.
+// / Returns whether the data could be inflated, what it inflated to & whether the stream ended, in that order.
+// / The stream has not ended where the limit stopped the work before the data did.
 function inflateBounded($compressedData, $zlibEncoding, $outputLimit) {
   // / Set variables.
   $InflateWorked = FALSE;
@@ -2155,11 +2330,11 @@ function inflateBounded($compressedData, $zlibEncoding, $outputLimit) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to test a block of data against the embedded code signatures.
-// / A signature shorter than six bytes is only tested against decoded text, because a
-// / short run of bytes turns up by chance inside compressed image data.
+// / A signature shorter than six bytes is only tested against decoded text, because so short a run turns up by chance in compressed image data.
+// / Returns the number of signatures that matched.
 function matchEmbedSignatures($file, $haystack, $isDecodedText, &$fileDetections) {
-  global $Classifiers;
   // / Set variables.
+  global $Classifiers;
   $MatchesFound = 0;
   $signatureMatched = FALSE;
   if (isset($Classifiers['embeds'])) foreach ($Classifiers['embeds'] as $embedEntry) {
@@ -2177,7 +2352,9 @@ function matchEmbedSignatures($file, $haystack, $isDecodedText, &$fileDetections
 
 // / -----------------------------------------------------------------------------------
 // / A function to work out how many bytes the image data of a png must inflate to.
-// / Every scanline carries one filter byte. An interlaced image is seven smaller images.
+// / Every scanline carries one filter byte.
+// / An interlaced image is seven smaller images, each with scanlines of its own.
+// / The sum is done in floating point, so a header that declares an enormous image cannot stop the arithmetic.
 function pngDecodedSize($imageWidth, $imageHeight, $channelCount, $bitDepth, $interlaceMethod) {
   // / Set variables.
   $DecodedSize = 0;
@@ -2188,13 +2365,15 @@ function pngDecodedSize($imageWidth, $imageHeight, $channelCount, $bitDepth, $in
   $startY = array(0, 0, 4, 0, 2, 0, 1);
   $stepX = array(8, 8, 4, 4, 2, 2, 1);
   $stepY = array(8, 8, 8, 4, 4, 2, 2);
-  if ($interlaceMethod !== 1) $DecodedSize = (intdiv(($imageWidth * $bitsPerPixel) + 7, 8) + 1) * $imageHeight;
+  if ($interlaceMethod !== 1) $DecodedSize = (floor((($imageWidth * $bitsPerPixel) + 7) / 8) + 1) * $imageHeight;
   else {
     while ($passIndex < 7) {
-      $passWidth = intdiv($imageWidth - $startX[$passIndex] + $stepX[$passIndex] - 1, $stepX[$passIndex]);
-      $passHeight = intdiv($imageHeight - $startY[$passIndex] + $stepY[$passIndex] - 1, $stepY[$passIndex]);
-      if ($passWidth > 0 && $passHeight > 0) $DecodedSize = $DecodedSize + ((intdiv(($passWidth * $bitsPerPixel) + 7, 8) + 1) * $passHeight);
+      $passWidth = floor(($imageWidth - $startX[$passIndex] + $stepX[$passIndex] - 1) / $stepX[$passIndex]);
+      $passHeight = floor(($imageHeight - $startY[$passIndex] + $stepY[$passIndex] - 1) / $stepY[$passIndex]);
+      if ($passWidth > 0 && $passHeight > 0) $DecodedSize = $DecodedSize + ((floor((($passWidth * $bitsPerPixel) + 7) / 8) + 1) * $passHeight);
       $passIndex++; } }
+  // / A size that an integer can hold is handed back as one, so it is reported as a whole number.
+  if ($DecodedSize < PHP_INT_MAX) $DecodedSize = intval($DecodedSize);
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
   purgeSensitiveMemory($bitsPerPixel, $passIndex, $passWidth, $passHeight, $startX, $startY, $stepX, $stepY, $imageWidth, $imageHeight, $channelCount, $bitDepth, $interlaceMethod);
   return $DecodedSize; }
@@ -2204,8 +2383,8 @@ function pngDecodedSize($imageWidth, $imageHeight, $channelCount, $bitDepth, $in
 // / A function to inspect the text a png chunk carries, inflating it first when needed.
 // / A compressed chunk is inflated up to the chunk limit & no further.
 function inspectPngTextChunk($file, $chunkType, $chunkData, &$fileDetections) {
-  global $MaxImageChunkSize, $MemberContext;
   // / Set variables.
+  global $MaxImageChunkSize, $MemberContext;
   $ChunkInspected = FALSE;
   $outerContext = $MemberContext;
   $separatorPosition = strpos($chunkData, "\0");
@@ -2243,11 +2422,12 @@ function inspectPngTextChunk($file, $chunkType, $chunkData, &$fileDetections) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to walk the chunks of a png & report what is wrong with its structure.
-// / The header decides how large the decoded image may be. The image data is inflated
-// / & counted, never kept, so the walk costs no more memory than one small buffer.
+// / The header decides how large the decoded image may be.
+// / The image data is inflated to be counted & is never kept, so the walk holds no more than one small buffer.
+// / Returns TRUE when the chunks could be walked.
 function inspectPngStream($file, $handle, $sourceSize, &$fileDetections) {
-  global $MaxImagePixels, $MaxImageChunkSize;
   // / Set variables.
+  global $MaxImagePixels, $MaxImageChunkSize;
   $PngInspected = FALSE;
   $chunkLimit = 1048576;
   $chunkCount = 0;
@@ -2273,11 +2453,15 @@ function inspectPngStream($file, $handle, $sourceSize, &$fileDetections) {
     else {
       $chunkCount++;
       redeclare($chunkFields, unpack('Nlength', $chunkHeader));
-      redeclare($chunkLength, intval($chunkFields['length']));
+      redeclare($chunkLength, unsignedLong($chunkFields['length']));
       redeclare($chunkType, substr($chunkHeader, 4, 4));
       $position = $position + 8;
+      // / A chunk is named with four letters, & what is named otherwise ends the walk.
+      if (!preg_match('/^[A-Za-z]{4}$/', $chunkType)) {
+        if ($malformedReason === '') $malformedReason = 'a chunk is named with something other than four letters';
+        $keepWalking = FALSE; }
       // / A chunk that claims more bytes than the file holds ends the walk.
-      if (!preg_match('/^[A-Za-z]{4}$/', $chunkType) or ($position + $chunkLength + 4) > $sourceSize) {
+      if ($keepWalking && ($position + $chunkLength + 4) > $sourceSize) {
         if ($malformedReason === '') $malformedReason = 'a chunk runs past the end of the file';
         $keepWalking = FALSE; }
       if ($keepWalking && $chunkCount > $chunkLimit) {
@@ -2310,21 +2494,21 @@ function inspectPngStream($file, $handle, $sourceSize, &$fileDetections) {
               if (inflate_get_status($inflateContext) === ZLIB_STREAM_END) $dataEnded = TRUE;
               if ($inflatedTotal > ($decodedSize + $MaxImageChunkSize)) {
                 $overrunReported = TRUE;
-                recordDetection($file, 'Bomb.PNG.DataOverrun', 'Structure Match', 'the image data inflates past '.$inflatedTotal.' bytes & the header declares '.$decodedSize, 'high', $fileDetections); } } } }
+                recordDetection($file, 'Bomb.PNG.DataOverrun', 'Structure Match', 'the image data inflates past '.$inflatedTotal.' bytes & the header declares '.wholeNumberText($decodedSize), 'high', $fileDetections); } } } }
         redeclare($storedCrc, strval(fread($handle, 4)));
         $position = $position + $chunkLength + 4;
         if (($bytesLeft > 0 or bin2hex($storedCrc) !== hash_final($crcContext)) && $malformedReason === '') $malformedReason = 'the '.$chunkType.' chunk fails its checksum';
         if ($chunkType === 'IHDR' && !$sawHeader && strlen($chunkData) === 13) {
           $sawHeader = TRUE;
           $headerFields = unpack('Nwidth/Nheight/Cdepth/Ccolour/Ccompression/Cfilter/Cinterlace', $chunkData);
-          $imageWidth = intval($headerFields['width']);
-          $imageHeight = intval($headerFields['height']);
+          $imageWidth = unsignedLong($headerFields['width']);
+          $imageHeight = unsignedLong($headerFields['height']);
           if ($imageWidth < 1 or $imageHeight < 1 or !isset($validDepths[$headerFields['colour']]) or !in_array($headerFields['depth'], $validDepths[$headerFields['colour']], TRUE) or $headerFields['interlace'] > 1) {
             if ($malformedReason === '') $malformedReason = 'the header declares an impossible image'; }
           else {
             $decodedSize = pngDecodedSize($imageWidth, $imageHeight, $channelCounts[$headerFields['colour']], $headerFields['depth'], $headerFields['interlace']);
-            // / The pixel limit is the policy. An image past it is refused whatever it holds.
-            if (($imageWidth * $imageHeight) > $MaxImagePixels) recordDetection($file, 'Bomb.PNG.PixelFlood', 'Structure Match', $imageWidth.' by '.$imageHeight.' pixels decodes to '.$decodedSize.' bytes from a file of '.$sourceSize, 'high', $fileDetections);
+            // / An image past the pixel limit is refused, whatever it holds.
+            if (($imageWidth * $imageHeight) > $MaxImagePixels) recordDetection($file, 'Bomb.PNG.PixelFlood', 'Structure Match', wholeNumberText($imageWidth).' by '.wholeNumberText($imageHeight).' pixels decodes to '.wholeNumberText($decodedSize).' bytes from a file of '.$sourceSize, 'high', $fileDetections);
             else { if (function_exists('inflate_init')) $inflateContext = @inflate_init(ZLIB_ENCODING_DEFLATE); } } }
         if ($chunkType === 'IDAT') $sawData = TRUE;
         if ($keepData && $chunkType !== 'IHDR') inspectPngTextChunk($file, $chunkType, $chunkData, $fileDetections);
@@ -2346,8 +2530,8 @@ function inspectPngStream($file, $handle, $sourceSize, &$fileDetections) {
 // / -----------------------------------------------------------------------------------
 // / A function to locate the central directory of a zip archive.
 // / The directory record sits at the end of the file, behind an optional comment.
-// / The base is the number of bytes sitting in front of the archive, which is not zero
-// / when an archive has been appended to another file.
+// / The base is the number of bytes that sit in front of the archive, which is above zero where an archive was appended to another file.
+// / A number too large for the file it came from is refused, so a directory that lies about itself is not followed.
 function findZipDirectory($handle, $sourceSize) {
   // / Set variables.
   $Directory = array('found' => FALSE, 'entries' => 0, 'offset' => 0, 'size' => 0, 'base' => 0);
@@ -2355,9 +2539,9 @@ function findZipDirectory($handle, $sourceSize) {
   $tailStart = $sourceSize - $tailLength;
   $tailData = $locatorData = $wideData = '';
   $recordPosition = FALSE;
-  $recordFields = $wideFields = array();
+  $recordFields = array();
   $attemptsLeft = 16;
-  $recordStart = $directoryEnd = 0;
+  $recordStart = $directoryEnd = $widePosition = 0;
   if ($tailLength >= 22 && @fseek($handle, $tailStart) === 0) {
     $tailData = strval(fread($handle, $tailLength));
     $recordPosition = strrpos($tailData, "PK\x05\x06");
@@ -2367,48 +2551,52 @@ function findZipDirectory($handle, $sourceSize) {
       if (($recordPosition + 22) <= $tailLength) {
         redeclare($recordFields, unpack('vdisk/vstartDisk/vdiskEntries/ventries/Vsize/Voffset/vcomment', substr($tailData, $recordPosition + 4, 18)));
         redeclare($recordStart, $tailStart + $recordPosition);
-        $Directory['entries'] = intval($recordFields['entries']);
-        $Directory['size'] = intval($recordFields['size']);
-        $Directory['offset'] = intval($recordFields['offset']);
         redeclare($directoryEnd, $recordStart);
+        $Directory['entries'] = $recordFields['entries'];
+        $Directory['size'] = unsignedLong($recordFields['size']);
+        $Directory['offset'] = unsignedLong($recordFields['offset']);
         // / A saturated field means the real values sit in the zip64 record instead.
-        if ($recordFields['entries'] === 0xFFFF or $recordFields['size'] === 0xFFFFFFFF or $recordFields['offset'] === 0xFFFFFFFF) {
+        if ($Directory['entries'] === 0xFFFF or $Directory['size'] === 0xFFFFFFFF or $Directory['offset'] === 0xFFFFFFFF) {
           if ($recordStart >= 20 && @fseek($handle, $recordStart - 20) === 0) {
             redeclare($locatorData, strval(fread($handle, 20)));
             if (substr($locatorData, 0, 4) === "PK\x06\x07") {
-              redeclare($wideFields, unpack('Pposition', substr($locatorData, 8, 8)));
-              if ($wideFields['position'] >= 0 && $wideFields['position'] < $sourceSize && @fseek($handle, $wideFields['position']) === 0) {
+              redeclare($widePosition, readUnsigned64(substr($locatorData, 8, 8), FALSE));
+              if ($widePosition < $sourceSize && @fseek($handle, intval($widePosition)) === 0) {
                 redeclare($wideData, strval(fread($handle, 56)));
                 if (strlen($wideData) === 56 && substr($wideData, 0, 4) === "PK\x06\x06") {
-                  redeclare($directoryEnd, intval($wideFields['position']));
-                  redeclare($wideFields, unpack('Pentries/Psize/Poffset', substr($wideData, 32, 24)));
-                  $Directory['entries'] = intval($wideFields['entries']);
-                  $Directory['size'] = intval($wideFields['size']);
-                  $Directory['offset'] = intval($wideFields['offset']); } } } } }
-        $Directory['base'] = $directoryEnd - $Directory['size'] - $Directory['offset'];
-        if ($Directory['entries'] >= 0 && $Directory['size'] >= 0 && $Directory['offset'] >= 0 && $Directory['base'] >= 0) {
-          // / An empty archive has no directory to check. Any other must open with an entry.
-          if ($Directory['entries'] === 0) $Directory['found'] = ($Directory['size'] === 0);
-          else {
-            if (@fseek($handle, $Directory['base'] + $Directory['offset']) === 0) if (strval(fread($handle, 4)) === "PK\x01\x02") $Directory['found'] = TRUE; } } }
+                  redeclare($directoryEnd, intval($widePosition));
+                  $Directory['entries'] = readUnsigned64(substr($wideData, 32, 8), FALSE);
+                  $Directory['size'] = readUnsigned64(substr($wideData, 40, 8), FALSE);
+                  $Directory['offset'] = readUnsigned64(substr($wideData, 48, 8), FALSE); } } } } }
+        // / Nothing a directory declares may be larger than the file it sits in.
+        if ($Directory['entries'] <= $sourceSize && $Directory['size'] <= $sourceSize && $Directory['offset'] <= $sourceSize) {
+          $Directory['entries'] = intval($Directory['entries']);
+          $Directory['size'] = intval($Directory['size']);
+          $Directory['offset'] = intval($Directory['offset']);
+          $Directory['base'] = $directoryEnd - $Directory['size'] - $Directory['offset'];
+          if ($Directory['base'] >= 0) {
+            // / An empty archive has no directory to check, & any other must open with an entry.
+            if ($Directory['entries'] === 0) $Directory['found'] = ($Directory['size'] === 0);
+            else {
+              if (@fseek($handle, $Directory['base'] + $Directory['offset']) === 0) if (strval(fread($handle, 4)) === "PK\x01\x02") $Directory['found'] = TRUE; } } } }
       if (!$Directory['found']) $recordPosition = ($recordPosition > 0) ? strrpos(substr($tailData, 0, $recordPosition), "PK\x05\x06") : FALSE; } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($tailLength, $tailStart, $tailData, $locatorData, $wideData, $recordPosition, $recordFields, $wideFields, $attemptsLeft, $recordStart, $directoryEnd, $handle, $sourceSize);
+  purgeSensitiveMemory($tailLength, $tailStart, $tailData, $locatorData, $wideData, $recordPosition, $recordFields, $attemptsLeft, $recordStart, $directoryEnd, $widePosition, $handle, $sourceSize);
   return $Directory; }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to read the entries a zip central directory lists.
 // / Reading stops at the entry budget, so the list may be shorter than the directory.
+// / Returns whether the directory could be read & the entries, in that order.
 function readZipDirectory($handle, $directory) {
-  global $MaxArchiveEntries;
   // / Set variables.
+  global $MaxArchiveEntries;
   $DirectoryRead = FALSE;
   $EntryList = array();
-  $entryHeader = $entryName = $extraData = '';
-  $entryFields = $wideFields = array();
-  $entryIndex = $extraOffset = $extraId = $extraLength = $wideOffset = 0;
-  $entryRecord = array();
+  $entryHeader = $entryName = $extraData = $wideName = '';
+  $entryFields = $extraFields = $entryRecord = array();
+  $entryIndex = $extraOffset = $wideOffset = $wideEnd = 0;
   if (@fseek($handle, $directory['base'] + $directory['offset']) === 0) $DirectoryRead = TRUE;
   while ($DirectoryRead && $entryIndex < $directory['entries'] && count($EntryList) < $MaxArchiveEntries) {
     redeclare($entryHeader, strval(fread($handle, 46)));
@@ -2418,31 +2606,31 @@ function readZipDirectory($handle, $directory) {
       redeclare($entryName, $entryFields['nameLength'] > 0 ? strval(fread($handle, $entryFields['nameLength'])) : '');
       redeclare($extraData, $entryFields['extraLength'] > 0 ? strval(fread($handle, $entryFields['extraLength'])) : '');
       if ($entryFields['commentLength'] > 0) fread($handle, $entryFields['commentLength']);
-      redeclare($entryRecord, array('name' => $entryName, 'flags' => $entryFields['flags'], 'method' => $entryFields['method'], 'compressed' => $entryFields['compressed'], 'size' => $entryFields['size'], 'offset' => $entryFields['offset']));
+      redeclare($entryRecord, array('name' => $entryName, 'flags' => $entryFields['flags'], 'method' => $entryFields['method'], 'compressed' => unsignedLong($entryFields['compressed']), 'size' => unsignedLong($entryFields['size']), 'offset' => unsignedLong($entryFields['offset'])));
       // / A saturated field is carried in the zip64 extra field, in a fixed order.
       redeclare($extraOffset, 0);
       while (($extraOffset + 4) <= strlen($extraData)) {
-        redeclare($wideFields, unpack('vid/vlength', substr($extraData, $extraOffset, 4)));
-        redeclare($extraId, $wideFields['id']);
-        redeclare($extraLength, $wideFields['length']);
-        if ($extraId === 1) {
+        redeclare($extraFields, unpack('vid/vlength', substr($extraData, $extraOffset, 4)));
+        if ($extraFields['id'] === 1) {
           redeclare($wideOffset, $extraOffset + 4);
-          foreach (array('size', 'compressed', 'offset') as $wideName) if ($entryRecord[$wideName] === 0xFFFFFFFF && ($wideOffset + 8) <= strlen($extraData)) {
-            $entryRecord[$wideName] = intval(unpack('Pvalue', substr($extraData, $wideOffset, 8))['value']);
+          redeclare($wideEnd, min(strlen($extraData), $extraOffset + 4 + $extraFields['length']));
+          foreach (array('size', 'compressed', 'offset') as $wideName) if ($entryRecord[$wideName] === 0xFFFFFFFF && ($wideOffset + 8) <= $wideEnd) {
+            $entryRecord[$wideName] = readUnsigned64(substr($extraData, $wideOffset, 8), FALSE);
             $wideOffset = $wideOffset + 8; } }
-        $extraOffset = $extraOffset + 4 + $extraLength; }
+        $extraOffset = $extraOffset + 4 + $extraFields['length']; }
       $entryRecord['offset'] = $entryRecord['offset'] + $directory['base'];
       $EntryList[] = $entryRecord;
       $entryIndex++; } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($entryHeader, $entryName, $extraData, $entryFields, $wideFields, $entryIndex, $extraOffset, $extraId, $extraLength, $wideOffset, $entryRecord, $wideName, $directory, $handle);
+  purgeSensitiveMemory($entryHeader, $entryName, $extraData, $wideName, $entryFields, $extraFields, $entryRecord, $entryIndex, $extraOffset, $wideOffset, $wideEnd, $directory, $handle);
   return array($DirectoryRead, $EntryList); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to read one member of a zip archive, up to a limit.
-// / The limit bounds the output whatever the archive declares, so a dishonest header
-// / cannot cause a large read. The note names why a member could not be read at all.
+// / The limit bounds the output whatever the archive declares, so a dishonest header cannot cause a large read.
+// / Returns the data, whether all of the member was read, a note & the number of stored bytes consumed, in that order.
+// / The note is empty, or one of damaged, mismatch, encrypted & unsupported.
 function readZipMember($handle, $sourceSize, $entryRecord, $readLimit) {
   // / Set variables.
   $MemberData = '';
@@ -2454,7 +2642,7 @@ function readZipMember($handle, $sourceSize, $entryRecord, $readLimit) {
   $bytesLeft = 0;
   $inflateContext = FALSE;
   $keepReading = TRUE;
-  if ($entryRecord['offset'] < 0 or ($entryRecord['offset'] + 30) > $sourceSize or @fseek($handle, $entryRecord['offset']) !== 0) $MemberNote = 'damaged';
+  if (($entryRecord['offset'] + 30) > $sourceSize or @fseek($handle, intval($entryRecord['offset'])) !== 0) $MemberNote = 'damaged';
   else {
     $localHeader = strval(fread($handle, 30));
     if (strlen($localHeader) < 30 or substr($localHeader, 0, 4) !== "PK\x03\x04") $MemberNote = 'damaged';
@@ -2465,12 +2653,14 @@ function readZipMember($handle, $sourceSize, $entryRecord, $readLimit) {
       // / The two headers describing one member must agree, or two readers see two files.
       if ($localName !== $entryRecord['name'] or $localFields['method'] !== $entryRecord['method']) $MemberNote = 'mismatch';
       if (($entryRecord['flags'] & 1) === 1) $MemberNote = 'encrypted';
-      $bytesLeft = min($entryRecord['compressed'], max(0, $sourceSize - ftell($handle)));
-      if ($MemberNote !== 'encrypted' && $entryRecord['method'] === 0) {
-        if ($bytesLeft > 0) $MemberData = strval(fread($handle, min($bytesLeft, $readLimit)));
+      $bytesLeft = intval(min($entryRecord['compressed'], max(0, $sourceSize - ftell($handle))));
+      // / A member that stores nothing is read in full by reading nothing.
+      if ($MemberNote !== 'encrypted' && $bytesLeft < 1 && ($entryRecord['method'] === 0 or $entryRecord['method'] === 8)) $MemberComplete = TRUE;
+      if ($MemberNote !== 'encrypted' && $bytesLeft > 0 && $entryRecord['method'] === 0) {
+        $MemberData = strval(fread($handle, min($bytesLeft, $readLimit)));
         $ConsumedBytes = strlen($MemberData);
         $MemberComplete = ($bytesLeft <= $readLimit); }
-      if ($MemberNote !== 'encrypted' && $entryRecord['method'] === 8) {
+      if ($MemberNote !== 'encrypted' && $bytesLeft > 0 && $entryRecord['method'] === 8) {
         if (function_exists('inflate_init')) $inflateContext = @inflate_init(ZLIB_ENCODING_RAW);
         if ($inflateContext === FALSE) $MemberNote = 'unsupported';
         while ($inflateContext !== FALSE && $keepReading && $bytesLeft > 0) {
@@ -2491,7 +2681,9 @@ function readZipMember($handle, $sourceSize, $entryRecord, $readLimit) {
               if (strlen($MemberData) > $readLimit) {
                 $MemberData = substr($MemberData, 0, $readLimit);
                 $MemberComplete = FALSE;
-                $keepReading = FALSE; } } } } }
+                $keepReading = FALSE; } } } }
+        // / A stream that runs out of stored bytes before it ends, short of the limit, was cut short.
+        if ($inflateContext !== FALSE && !$MemberComplete && $MemberNote === '' && strlen($MemberData) < $readLimit) $MemberNote = 'damaged'; }
       if ($MemberNote !== 'encrypted' && $entryRecord['method'] !== 0 && $entryRecord['method'] !== 8) $MemberNote = 'unsupported'; } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
   purgeSensitiveMemory($localHeader, $localName, $dataPiece, $outputPiece, $localFields, $bytesLeft, $inflateContext, $keepReading, $entryRecord, $readLimit, $handle, $sourceSize);
@@ -2502,8 +2694,8 @@ function readZipMember($handle, $sourceSize, $entryRecord, $readLimit) {
 // / A function to claim the budget for reading one more container member.
 // / Returns the number of bytes that may be read, or zero once a budget is spent.
 function claimMemberBudget(&$inspection) {
-  global $MaxArchiveEntries, $MaxArchiveEntrySize, $MaxArchiveTotalSize;
   // / Set variables.
+  global $MaxArchiveEntries, $MaxArchiveEntrySize, $MaxArchiveTotalSize;
   $ReadLimit = 0;
   $inspection['entries']++;
   if ($inspection['entries'] > $MaxArchiveEntries) {
@@ -2519,12 +2711,11 @@ function claimMemberBudget(&$inspection) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to inspect one member taken out of a container.
-// / The member is matched against the definitions, classified, checked as an image &
-// / opened in turn when it is itself a container.
+// / A function to inspect one member that was taken out of a container.
+// / The member is matched against the definitions, classified, checked as an image & opened in turn where it is a container itself.
 function inspectMemberData($file, $memberPath, $memberName, $memberData, $memberIsComplete, $depth, &$fileDetections, &$handlerHits, &$inspection) {
-  global $Defs, $Classifiers, $ClassifiersLoaded, $ClassifyContent, $InspectImages, $MaxArchiveDepth, $MemberContext;
   // / Set variables.
+  global $Defs, $Classifiers, $ClassifiersLoaded, $ClassifyContent, $InspectImages, $MaxArchiveDepth, $MemberContext;
   $MemberInspected = TRUE;
   $outerContext = $MemberContext;
   $memberHeader = substr($memberData, 0, 512);
@@ -2567,16 +2758,17 @@ function inspectMemberData($file, $memberPath, $memberName, $memberData, $member
 
 // / -----------------------------------------------------------------------------------
 // / A function to inspect a zip archive through a stream handle.
-// / The directory is judged before any member is read. Members that share stored bytes
-// / & a directory that declares an absurd total are both bombs & stop the inspection.
+// / The directory is judged before any member is read.
+// / Members that share stored bytes & a directory that declares an absurd total are both bombs, & either stops the inspection.
+// / Returns TRUE when the directory could be found.
 function inspectZipHandle($file, $handle, $sourceSize, $containerPath, $depth, &$fileDetections, &$handlerHits, &$inspection) {
-  global $MaxArchiveEntrySize, $MaxArchiveTotalSize, $MaxArchiveCompressionRatio, $MemberContext;
   // / Set variables.
+  global $MaxArchiveEntries, $MaxArchiveEntrySize, $MaxArchiveTotalSize, $MaxArchiveCompressionRatio, $MemberContext;
   $ZipInspected = FALSE;
   $outerContext = $MemberContext;
   $directory = findZipDirectory($handle, $sourceSize);
   $directoryRead = FALSE;
-  $entryList = $extentList = array();
+  $entryList = $extentList = $entryRecord = $extentRecord = array();
   $declaredTotal = $previousEnd = $readLimit = $consumedBytes = 0;
   $entriesOverlap = $memberComplete = FALSE;
   $memberData = $memberNote = $memberPath = '';
@@ -2586,7 +2778,8 @@ function inspectZipHandle($file, $handle, $sourceSize, $containerPath, $depth, &
     list($directoryRead, $entryList) = readZipDirectory($handle, $directory);
     $ZipInspected = TRUE;
     if (!$directoryRead) noteIncomplete($inspection, 'a zip directory is damaged');
-    if ($directory['entries'] > count($entryList) && $directoryRead) noteIncomplete($inspection, 'an archive lists '.$directory['entries'].' entries & '.count($entryList).' were inspected');
+    // / A directory that lists more members than the budget allows is read as far as the budget goes.
+    if ($directory['entries'] > count($entryList) && $directoryRead) noteIncomplete($inspection, 'an archive lists '.$directory['entries'].' entries, which is more than the entry budget of '.$MaxArchiveEntries);
     foreach ($entryList as $entryRecord) {
       $declaredTotal = $declaredTotal + $entryRecord['size'];
       if ($entryRecord['compressed'] > 0) $extentList[] = array($entryRecord['offset'], $entryRecord['offset'] + 30 + strlen($entryRecord['name']) + $entryRecord['compressed']); }
@@ -2597,15 +2790,15 @@ function inspectZipHandle($file, $handle, $sourceSize, $containerPath, $depth, &
     if ($entriesOverlap) {
       recordDetection($file, 'Bomb.Archive.OverlappingEntries', 'Structure Match', 'members of the archive share the same stored bytes', 'high', $fileDetections);
       $inspection['halted'] = TRUE; }
-    if (!$inspection['halted'] && $declaredTotal > $MaxArchiveTotalSize && $sourceSize > 0 && intdiv($declaredTotal, $sourceSize) > $MaxArchiveCompressionRatio) {
-      recordDetection($file, 'Bomb.Archive.TotalExpansion', 'Structure Match', countWithNoun(count($entryList), 'member declares', 'members declare').' '.$declaredTotal.' bytes from an archive of '.$sourceSize, 'high', $fileDetections);
+    if (!$inspection['halted'] && $declaredTotal > $MaxArchiveTotalSize && expansionExceeds($declaredTotal, $sourceSize, $MaxArchiveCompressionRatio)) {
+      recordDetection($file, 'Bomb.Archive.TotalExpansion', 'Structure Match', countWithNoun(count($entryList), 'member declares', 'members declare').' '.wholeNumberText($declaredTotal).' bytes from an archive of '.$sourceSize, 'high', $fileDetections);
       $inspection['halted'] = TRUE; }
     foreach ($entryList as $entryRecord) if (!$inspection['halted'] && substr($entryRecord['name'], -1) !== '/') {
       redeclare($memberPath, ($containerPath !== '' ? $containerPath.' > ' : '').$entryRecord['name']);
       $MemberContext = $memberPath;
       // / A member that declares a huge expansion is refused before any of it is read.
-      if ($entryRecord['compressed'] > 0 && $entryRecord['size'] > $MaxArchiveEntrySize && intdiv($entryRecord['size'], $entryRecord['compressed']) > $MaxArchiveCompressionRatio) {
-        recordDetection($file, 'Bomb.Archive.CompressionRatio', 'Structure Match', 'declares '.$entryRecord['size'].' bytes from '.$entryRecord['compressed'], 'high', $fileDetections);
+      if ($entryRecord['size'] > $MaxArchiveEntrySize && expansionExceeds($entryRecord['size'], $entryRecord['compressed'], $MaxArchiveCompressionRatio)) {
+        recordDetection($file, 'Bomb.Archive.CompressionRatio', 'Structure Match', 'declares '.wholeNumberText($entryRecord['size']).' bytes from '.wholeNumberText($entryRecord['compressed']), 'high', $fileDetections);
         $inspection['halted'] = TRUE; }
       else {
         redeclare($readLimit, claimMemberBudget($inspection));
@@ -2615,9 +2808,9 @@ function inspectZipHandle($file, $handle, $sourceSize, $containerPath, $depth, &
           if ($memberNote === 'unsupported') noteIncomplete($inspection, 'a member uses a compression method that is not read');
           if ($memberNote === 'damaged') noteIncomplete($inspection, 'a damaged member could not be read');
           if ($memberNote === 'mismatch') recordDetection($file, 'Malformed.Archive.HeaderMismatch', 'Structure Match', 'the two headers describing the member disagree', 'medium', $fileDetections);
-          if ($memberData !== '' && !$memberComplete) {
-            // / A member that reaches the limit from very little input lied about its size.
-            if (strlen($memberData) >= $readLimit && $consumedBytes > 0 && intdiv(strlen($memberData), $consumedBytes) > $MaxArchiveCompressionRatio) {
+          // / A member that fills the limit either lied about its size or is simply larger than the budget.
+          if (!$memberComplete && strlen($memberData) >= $readLimit) {
+            if (expansionExceeds(strlen($memberData), $consumedBytes, $MaxArchiveCompressionRatio)) {
               recordDetection($file, 'Bomb.Archive.CompressionRatio', 'Structure Match', 'expands past '.strlen($memberData).' bytes from '.$consumedBytes, 'high', $fileDetections);
               $inspection['halted'] = TRUE; }
             else noteIncomplete($inspection, 'a member larger than the entry budget was inspected in part'); }
@@ -2633,8 +2826,8 @@ function inspectZipHandle($file, $handle, $sourceSize, $containerPath, $depth, &
 // / A function to inspect a gzip stream through a stream handle.
 // / The stream is inflated up to the member budget, then inspected as one member.
 function inspectGzipHandle($file, $handle, $sourceSize, $containerPath, $depth, &$fileDetections, &$handlerHits, &$inspection) {
-  global $MaxArchiveCompressionRatio, $MemberContext;
   // / Set variables.
+  global $MaxArchiveCompressionRatio, $MemberContext;
   $GzipInspected = FALSE;
   $outerContext = $MemberContext;
   $inflateContext = FALSE;
@@ -2666,7 +2859,7 @@ function inspectGzipHandle($file, $handle, $sourceSize, $containerPath, $depth, 
             $streamComplete = FALSE;
             $keepReading = FALSE; } } } }
     if ($streamData !== '' && !$streamComplete) {
-      if (strlen($streamData) >= $readLimit && intdiv(strlen($streamData), $consumedBytes) > $MaxArchiveCompressionRatio) {
+      if (strlen($streamData) >= $readLimit && expansionExceeds(strlen($streamData), $consumedBytes, $MaxArchiveCompressionRatio)) {
         recordDetection($file, 'Bomb.Archive.CompressionRatio', 'Structure Match', 'expands past '.strlen($streamData).' bytes from '.$consumedBytes, 'high', $fileDetections);
         $inspection['halted'] = TRUE; }
       else noteIncomplete($inspection, 'a compressed stream larger than the entry budget was inspected in part'); }
@@ -2681,6 +2874,7 @@ function inspectGzipHandle($file, $handle, $sourceSize, $containerPath, $depth, 
 // / -----------------------------------------------------------------------------------
 // / A function to inspect a tar archive through a stream handle.
 // / A tar is a run of 512 byte headers, each followed by its member padded to a block.
+// / A long name is stored as a member of its own, ahead of the one member it names.
 function inspectTarHandle($file, $handle, $sourceSize, $containerPath, $depth, &$fileDetections, &$handlerHits, &$inspection) {
   // / Set variables.
   $TarInspected = FALSE;
@@ -2701,22 +2895,21 @@ function inspectTarHandle($file, $handle, $sourceSize, $containerPath, $depth, &
       if (substr($tarHeader, 257, 5) === 'ustar' && $namePrefix !== '') $memberName = $namePrefix.'/'.$memberName;
       redeclare($sizeField, substr($tarHeader, 124, 12));
       // / A size is written in octal, or in binary when the leading bit is set.
-      if ((ord($sizeField[0]) & 0x80) !== 0) redeclare($memberSize, intval(unpack('Jvalue', substr($sizeField, 4, 8))['value']));
-      else redeclare($memberSize, intval(octdec(preg_replace('/[^0-7]/', '', $sizeField))));
+      if ((ord($sizeField[0]) & 0x80) !== 0) redeclare($memberSize, readUnsigned64(substr($sizeField, 4, 8), TRUE));
+      else redeclare($memberSize, octdec(preg_replace('/[^0-7]/', '', $sizeField)));
       redeclare($memberType, substr($tarHeader, 156, 1));
       $position = $position + 512;
-      if ($memberSize < 0 or ($position + $memberSize) > $sourceSize) {
+      if (($position + $memberSize) > $sourceSize) {
         noteIncomplete($inspection, 'a tar archive ends before its last member does');
         $memberSize = max(0, $sourceSize - $position);
         $keepWalking = FALSE; }
+      $memberSize = intval($memberSize);
       // / A long name is stored as a member of its own, ahead of the member it names.
       if ($memberType === 'L') redeclare($longName, rtrim(strval(fread($handle, min($memberSize, 4096))), "\0"));
       // / A pax header does the same job & writes the name as a path record.
       if ($memberType === 'x' && preg_match('/^\d+ path=([^\n]*)$/m', strval(fread($handle, min($memberSize, 8192))), $paxParts)) redeclare($longName, $paxParts[1]);
       if (($memberType === '0' or $memberType === "\0" or $memberType === '7') && $memberSize > 0) {
-        if ($longName !== '') {
-          $memberName = $longName;
-          $longName = ''; }
+        if ($longName !== '') $memberName = $longName;
         redeclare($readLimit, claimMemberBudget($inspection));
         if ($readLimit > 0) {
           redeclare($memberData, strval(fread($handle, min($memberSize, $readLimit))));
@@ -2725,6 +2918,8 @@ function inspectTarHandle($file, $handle, $sourceSize, $containerPath, $depth, &
           $inspection['bytes'] = $inspection['bytes'] + strlen($memberData);
           redeclare($memberPath, ($containerPath !== '' ? $containerPath.' > ' : '').$memberName);
           if ($memberData !== '') inspectMemberData($file, $memberPath, basename($memberName), $memberData, $memberComplete, $depth, $fileDetections, $handlerHits, $inspection); } }
+      // / A long name names the one member after it, whatever kind of member that is.
+      if ($memberType !== 'L' && $memberType !== 'x' && $memberType !== 'K' && $memberType !== 'g') redeclare($longName, '');
       $position = $position + (intdiv($memberSize + 511, 512) * 512); } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
   purgeSensitiveMemory($position, $keepWalking, $tarHeader, $memberName, $namePrefix, $longName, $sizeField, $memberType, $memberData, $memberPath, $memberSize, $readLimit, $memberComplete, $paxParts, $file, $handle, $sourceSize, $containerPath, $depth);
@@ -2748,10 +2943,9 @@ function inspectContainerHandle($file, $handle, $sourceSize, $containerFormat, $
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to render a value safely into a report line.
-// / A byte signature is raw bytes. Writing those into the report would put control
-// / characters & broken encoding into a text file that other tools read, so any byte
-// / without a printable form is written back as the escape that names it.
+// / A function to write a value into a report line safely.
+// / A byte signature may hold bytes that have no printable form.
+// / Each such byte is written as the escape that names it, so the report stays plain text.
 function printableValue($rawValue) {
   // / Set variables.
   $PrintableValue = $rawValue;
@@ -2763,9 +2957,7 @@ function printableValue($rawValue) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to decode the byte escapes a definition value may carry.
-// / A signature is often a run of bytes that has no printable form, such as the serial
-// / number of a code signing certificate as it is stored inside a signed executable.
-// / Those are written as \x60\x4a and are decoded here into the bytes they name.
+// / A byte with no printable form is written as an escape such as \x60 & is decoded here into the byte it names.
 function decodeDefinitionValue($rawValue) {
   // / Set variables.
   $DecodedValue = $rawValue;
@@ -2801,42 +2993,31 @@ function packHashSections($hashRecords) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to build a packed index beside a definitions file.
-// / A hash held in a PHP array costs far more than the hash itself, because the array
-// / holds a whole record for every one. A million samples that way needs a gigabyte of
-// / memory & eleven seconds to parse. The same million as raw bytes needs thirty four
-// / megabytes & fifteen milliseconds, because it is one string read straight off disk.
-// / Each record is the hash itself followed by the offset of its line in the definitions
-// / file, so the name & the confidence are fetched from disk only when something matches.
-// / The string indicators are kept in the index too, so a valid index means the
-// / definitions file is never read at all until a hash actually hits.
+// / Each record is a hash followed by the offset of its line in the definitions file.
+// / The name & the confidence of a definition are read from that line once its hash has matched.
+// / The string indicators are kept in the index too, so a valid index is all that a scan has to load.
+// / The header carries the hash of the definitions file, so an index built from another file is never trusted.
+// / Returns TRUE when the index was written.
 function buildHashIndex($DefsFile, $indexFile, $hashRecords, $stringIndicators, $sourceHash) {
   // / Set variables.
   $IndexBuilt = FALSE;
-  $indexBody = '';
-  $sectionText = '';
-  $stringBlob = '';
-  $headerText = '';
-  $hashKind = '';
-  $sectionWidths = array('md5' => 20, 'sha1' => 24, 'sha256' => 36);
   $packedSections = packHashSections($hashRecords);
   $sectionCounts = $packedSections['counts'];
-  $indexBody = $packedSections['md5'].$packedSections['sha1'].$packedSections['sha256'];
   $stringBlob = serialize($stringIndicators);
-  // / The header carries the hash of the definitions file this index was built from, so
-  // / an index left behind by an older definitions file is recognised rather than trusted.
-  $headerText = 'SCIDX1'."\n".$sourceHash."\n".$sectionCounts['md5'].' '.$sectionCounts['sha1'].' '.$sectionCounts['sha256'].' '.strlen($stringBlob)."\n";
-  if (@file_put_contents($indexFile, $headerText.$indexBody.$stringBlob) !== FALSE) {
+  $headerText = 'SCIDX2'."\n".$sourceHash."\n".$sectionCounts['md5'].' '.$sectionCounts['sha1'].' '.$sectionCounts['sha256'].' '.strlen($stringBlob)."\n";
+  if (@file_put_contents($indexFile, $headerText.$packedSections['md5'].$packedSections['sha1'].$packedSections['sha256'].$stringBlob) !== FALSE) {
     applyOwnership($indexFile, FALSE);
     $IndexBuilt = TRUE; }
   else processOutput('Cannot write the definitions index, so the definitions will be parsed on every scan:  '.$indexFile, 'error', 550, TRUE, FALSE, FALSE);
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($indexBody, $sectionText, $stringBlob, $headerText, $hashKind, $sectionWidths, $sectionCounts, $packedSections, $hashRecords, $stringIndicators, $indexFile, $sourceHash);
+  purgeSensitiveMemory($packedSections, $sectionCounts, $stringBlob, $headerText, $hashRecords, $stringIndicators, $indexFile, $sourceHash, $DefsFile);
   return $IndexBuilt; }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to load a packed index, when one exists & matches the definitions file.
-// / The whole index arrives as one string, which is one allocation rather than a million.
+// / A function to load a packed index, when one exists & was built from the definitions file in use.
+// / Each section is read straight from the file, so the index is never held in memory twice.
+// / Returns whether the index was loaded & the index, in that order.
 function loadHashIndex($indexFile, $sourceHash) {
   // / Set variables.
   $IndexLoaded = FALSE;
@@ -2844,42 +3025,35 @@ function loadHashIndex($indexFile, $sourceHash) {
   $indexHandle = FALSE;
   $headerLine = array('', '', '');
   $sectionCounts = array();
-  $stringLength = 0;
+  $recordWidths = array('md5' => 20, 'sha1' => 24, 'sha256' => 36);
+  $hashKind = '';
+  $recordWidth = $stringLength = 0;
   $stringBlob = '';
   $sectionsRead = FALSE;
-  // / Each section is read straight from the file rather than sliced out of one big
-  // / string. Slicing would hold the whole index & the copy at the same time, which
-  // / doubles the peak for no reason on the one path that exists to save memory.
-  if (file_exists($indexFile)) {
-    $indexHandle = @fopen($indexFile, 'rb');
-    if ($indexHandle !== FALSE) {
-      $headerLine[0] = trim(strval(fgets($indexHandle)));
-      $headerLine[1] = trim(strval(fgets($indexHandle)));
-      $headerLine[2] = trim(strval(fgets($indexHandle)));
-      if ($headerLine[0] === 'SCIDX1' && $headerLine[1] === $sourceHash) {
-        $sectionCounts = explode(' ', $headerLine[2]);
-        if (count($sectionCounts) === 4) {
-          $Index['counts']['md5'] = intval($sectionCounts[0]);
-          $Index['counts']['sha1'] = intval($sectionCounts[1]);
-          $Index['counts']['sha256'] = intval($sectionCounts[2]);
-          $stringLength = intval($sectionCounts[3]);
-          $sectionsRead = TRUE;
-          if ($Index['counts']['md5'] > 0) $Index['md5'] = strval(fread($indexHandle, $Index['counts']['md5'] * 20));
-          if ($Index['counts']['sha1'] > 0) $Index['sha1'] = strval(fread($indexHandle, $Index['counts']['sha1'] * 24));
-          if ($Index['counts']['sha256'] > 0) $Index['sha256'] = strval(fread($indexHandle, $Index['counts']['sha256'] * 36));
-          // / A truncated section would silently answer no to every hash beyond where it
-          // / stops, so a short read is a refusal rather than a smaller index.
-          if (strlen($Index['md5']) !== $Index['counts']['md5'] * 20) $sectionsRead = FALSE;
-          if (strlen($Index['sha1']) !== $Index['counts']['sha1'] * 24) $sectionsRead = FALSE;
-          if (strlen($Index['sha256']) !== $Index['counts']['sha256'] * 36) $sectionsRead = FALSE;
-          if ($sectionsRead) {
-            $stringBlob = $stringLength > 0 ? strval(fread($indexHandle, $stringLength)) : serialize(array());
-            $Index['strings'] = @unserialize($stringBlob, array('allowed_classes' => FALSE));
-            if (is_array($Index['strings'])) $IndexLoaded = TRUE; } } }
-      fclose($indexHandle); } }
+  if (file_exists($indexFile)) $indexHandle = @fopen($indexFile, 'rb');
+  if ($indexHandle !== FALSE) {
+    $headerLine[0] = trim(strval(fgets($indexHandle)));
+    $headerLine[1] = trim(strval(fgets($indexHandle)));
+    $headerLine[2] = trim(strval(fgets($indexHandle)));
+    $sectionCounts = explode(' ', $headerLine[2]);
+    if ($headerLine[0] === 'SCIDX2' && $headerLine[1] === $sourceHash && count($sectionCounts) === 4) {
+      $Index['counts']['md5'] = max(0, intval($sectionCounts[0]));
+      $Index['counts']['sha1'] = max(0, intval($sectionCounts[1]));
+      $Index['counts']['sha256'] = max(0, intval($sectionCounts[2]));
+      $stringLength = max(0, intval($sectionCounts[3]));
+      $sectionsRead = TRUE;
+      // / A section that is cut short would answer no for every hash past the cut, so a short read refuses the index.
+      foreach ($recordWidths as $hashKind => $recordWidth) {
+        if ($Index['counts'][$hashKind] > 0) $Index[$hashKind] = strval(fread($indexHandle, $Index['counts'][$hashKind] * $recordWidth));
+        if (strlen($Index[$hashKind]) !== ($Index['counts'][$hashKind] * $recordWidth)) $sectionsRead = FALSE; }
+      if ($sectionsRead) {
+        $stringBlob = $stringLength > 0 ? strval(fread($indexHandle, $stringLength)) : serialize(array());
+        $Index['strings'] = @unserialize($stringBlob, array('allowed_classes' => FALSE));
+        if (is_array($Index['strings'])) $IndexLoaded = TRUE; } }
+    fclose($indexHandle); }
   if (!$IndexLoaded) $Index = array('md5' => '', 'sha1' => '', 'sha256' => '', 'counts' => array('md5' => 0, 'sha1' => 0, 'sha256' => 0), 'strings' => array());
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($indexHandle, $headerLine, $sectionCounts, $stringLength, $stringBlob, $sectionsRead, $indexFile, $sourceHash);
+  purgeSensitiveMemory($indexHandle, $headerLine, $sectionCounts, $recordWidths, $hashKind, $recordWidth, $stringLength, $stringBlob, $sectionsRead, $indexFile, $sourceHash);
   return array($IndexLoaded, $Index); }
 // / -----------------------------------------------------------------------------------
 
@@ -2910,9 +3084,9 @@ function lookupPackedHash($sectionBlob, $sectionCount, $hashWidth, $rawHash) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to read one definition line from the definitions file, at a known offset.
-// / This only happens when a hash has already matched, which is rare, so the cost of
-// / going back to disk for the name & the confidence is paid almost never.
+// / A function to read one definition record from the definitions file, at a known offset.
+// / This is how a hash found in the packed index is given its name & its confidence.
+// / Returns whether a record was read & the record, in that order.
 function readDefinitionAtOffset($DefsFile, $lineOffset) {
   // / Set variables.
   $RecordFound = FALSE;
@@ -2931,175 +3105,184 @@ function readDefinitionAtOffset($DefsFile, $lineOffset) {
 
 // / -----------------------------------------------------------------------------------
 // / A function to read one definition record in the ScanCore definition format.
-// / A record is  <kind> <name> = <value> [attribute=value ...]  & nothing is positional,
-// / because the retired tab delimited format shipped 49 hashes in the wrong column & no
-// / maintainer could tell by looking that anything was wrong.
+// / A record is written as  <kind> <name> = <value> [attribute=value ...]  & nothing in it is positional.
+// / A hash must be written in hexadecimal & be exactly as long as its kind of hash.
+// / The attributes that are read are confidence, scope & src, & any other attribute is ignored.
+// / A confidence that is absent or is not high, medium or low falls back to the default of the kind.
+// / Returns whether the record could be read & the record, in that order.
 function parseDefinitionRecord($recordBody) {
   // / Set variables.
   $RecordParsed = FALSE;
   $Record = array('kind' => '', 'name' => '', 'value' => '', 'confidence' => '', 'scope' => '', 'src' => '');
-  $keywordEnd = $equalsPosition = $closingQuote = 0;
-  $remainder = $attributeText = $attributePair = '';
-  $attributeKey = $attributeValue = '';
-  $validKinds = array('md5', 'sha1', 'sha256', 'name', 'data', 'host', 'url');
   $keywordEnd = strpos($recordBody, ' ');
   $equalsPosition = strpos($recordBody, '=');
+  $closingQuote = 0;
+  $remainder = $attributeText = $attributePair = $attributeKey = '';
+  $valueParts = $attributeParts = array();
+  $hashLengths = array('md5' => 32, 'sha1' => 40, 'sha256' => 64);
+  $otherKinds = array('name', 'data', 'host', 'url');
+  $attributesRead = array('confidence', 'scope', 'src');
+  $validConfidences = array('high', 'medium', 'low');
   if ($keywordEnd !== FALSE && $equalsPosition !== FALSE && $keywordEnd < $equalsPosition) {
     $Record['kind'] = strtolower(trim(substr($recordBody, 0, $keywordEnd)));
     $Record['name'] = trim(substr($recordBody, $keywordEnd + 1, $equalsPosition - $keywordEnd - 1));
     $remainder = ltrim(substr($recordBody, $equalsPosition + 1));
-    // / A quoted value keeps whatever whitespace it arrived with & may contain a space.
+    // / A quoted value may hold a space & keeps the whitespace it was written with.
     if (substr($remainder, 0, 1) === '"') {
       // / A quote written after a backslash belongs to the value & does not close it.
-      $closingQuote = 0;
       do $closingQuote = strpos($remainder, '"', $closingQuote + 1);
       while ($closingQuote !== FALSE && substr($remainder, $closingQuote - 1, 1) === '\\');
       if ($closingQuote !== FALSE) {
         $Record['value'] = decodeDefinitionValue(str_replace('\\"', '"', substr($remainder, 1, $closingQuote - 1)));
-        $attributeText = trim(substr($remainder, $closingQuote + 1));
+        $attributeText = substr($remainder, $closingQuote + 1);
         $RecordParsed = TRUE; } }
     else {
-      // / A hash needs no quoting, so the first word is the value & the rest are attributes.
-      $Record['value'] = trim(explode(' ', $remainder)[0]);
-      $attributeText = trim(substr($remainder, strlen($Record['value'])));
+      // / A value written without quotes is the first word, & the words after it are attributes.
+      $valueParts = preg_split('/\s+/', $remainder, 2);
+      $Record['value'] = $valueParts[0];
+      if (isset($valueParts[1])) $attributeText = $valueParts[1];
       if ($Record['value'] !== '') $RecordParsed = TRUE; }
-    // / Read the trailing attributes, each of which is a plain key & value pair.
-    if ($RecordParsed) foreach (explode(' ', $attributeText) as $attributePair) if (trim($attributePair) !== '') {
-      redeclare($attributeKey, strtolower(trim(explode('=', $attributePair)[0])));
-      redeclare($attributeValue, isset(explode('=', $attributePair)[1]) ? trim(explode('=', $attributePair)[1]) : '');
-      if (isset($Record[$attributeKey])) $Record[$attributeKey] = $attributeValue; }
-    if (!in_array($Record['kind'], $validKinds, TRUE)) $RecordParsed = FALSE;
+    // / An attribute is a key, an equals sign & a value, with no space between them.
+    if ($RecordParsed) foreach (preg_split('/\s+/', $attributeText, -1, PREG_SPLIT_NO_EMPTY) as $attributePair) {
+      redeclare($attributeParts, explode('=', $attributePair, 2));
+      redeclare($attributeKey, strtolower($attributeParts[0]));
+      if (isset($attributeParts[1]) && in_array($attributeKey, $attributesRead, TRUE)) $Record[$attributeKey] = trim($attributeParts[1]); }
+    // / A hash is held in lower case, so it is found whichever case the record used.
+    if (isset($hashLengths[$Record['kind']])) {
+      $Record['value'] = strtolower($Record['value']);
+      if (preg_match('/^[0-9a-f]{'.$hashLengths[$Record['kind']].'}$/', $Record['value']) !== 1) $RecordParsed = FALSE; }
+    else { if (!in_array($Record['kind'], $otherKinds, TRUE)) $RecordParsed = FALSE; }
     if ($Record['name'] === '' or $Record['value'] === '') $RecordParsed = FALSE; }
-  // / A hash is an exact match & is trusted. Everything else is a heuristic & is not.
-  if ($RecordParsed && $Record['confidence'] === '') {
-    if ($Record['kind'] === 'md5' or $Record['kind'] === 'sha1' or $Record['kind'] === 'sha256') $Record['confidence'] = 'high';
-    else $Record['confidence'] = 'medium'; }
+  // / A whole file hash is an exact match & is trusted, & every other kind is a heuristic.
+  if ($RecordParsed) {
+    $Record['confidence'] = strtolower($Record['confidence']);
+    if (!in_array($Record['confidence'], $validConfidences, TRUE)) $Record['confidence'] = isset($hashLengths[$Record['kind']]) ? 'high' : 'medium'; }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($keywordEnd, $equalsPosition, $closingQuote, $remainder, $attributeText, $attributePair, $attributeKey, $attributeValue, $validKinds, $recordBody);
+  purgeSensitiveMemory($keywordEnd, $equalsPosition, $closingQuote, $remainder, $attributeText, $attributePair, $attributeKey, $valueParts, $attributeParts, $hashLengths, $otherKinds, $attributesRead, $validConfidences, $recordBody);
   return array($RecordParsed, $Record); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to read the definitions file into a usable structure.
-// / Hashes are stored under their own value as the array key, so looking one up costs
-// / nothing regardless of how many there are. The retired format walked every definition
-// / for every file, which is why it could never carry a large hash set.
-function loadDefs($DefsFile) {
-  global $UseHashIndex, $HashIndexThreshold, $RebuildHashIndex, $HashIndex, $HashIndexActive;
+// / A function to read every record of a definitions file.
+// / The file is read one line at a time, so a large file is never held in memory whole.
+// / A hash, a host & a url are each stored under their own value, so looking one up costs the same however many there are.
+// / Every hash is also packed with the offset of its line, ready for an index to be built from.
+// / Returns whether any record could be used, the definitions & the packed hash records, in that order.
+function readDefinitionRecords($DefsFile) {
   // / Set variables.
+  global $UseHashIndex, $HashIndexThreshold;
+  $RecordsRead = FALSE;
+  $Defs = array('md5' => array(), 'sha1' => array(), 'sha256' => array(), 'name' => array(), 'data' => array(), 'host' => array(), 'url' => array());
+  $HashRecords = array('md5' => array(), 'sha1' => array(), 'sha256' => array());
+  $defsHandle = @fopen($DefsFile, 'rb');
+  $rawLine = $recordBody = $recordKind = '';
+  $lineOffset = $recordStart = $hashCount = $usableCount = $malformedCount = $retiredFormatCount = 0;
+  $recordParsed = FALSE;
+  $definitionRecord = array();
+  if ($defsHandle === FALSE) processOutput('Cannot open the definitions file for reading:  '.$DefsFile, 'error', 500, TRUE, TRUE, TRUE);
+  while ($defsHandle !== FALSE && ($rawLine = fgets($defsHandle)) !== FALSE) {
+    // / Remember where the line starts, so a hash that matches can find its own record.
+    redeclare($recordStart, $lineOffset);
+    $lineOffset = $lineOffset + strlen($rawLine);
+    redeclare($recordBody, trim($rawLine));
+    if ($recordBody !== '' && substr($recordBody, 0, 1) !== '#') {
+      // / A line in the retired tab delimited format is counted, so the file can be reported as one.
+      if (strpos($recordBody, "\t") !== FALSE && strpos($recordBody, '=') === FALSE) $retiredFormatCount++;
+      else {
+        list($recordParsed, $definitionRecord) = parseDefinitionRecord($recordBody);
+        if (!$recordParsed) $malformedCount++;
+        else {
+          $usableCount++;
+          redeclare($recordKind, $definitionRecord['kind']);
+          if (isset($HashRecords[$recordKind])) {
+            // / A whole record is held only while the set is small enough to go without an index.
+            if (!$UseHashIndex or $hashCount < $HashIndexThreshold) $Defs[$recordKind][$definitionRecord['value']] = $definitionRecord;
+            $hashCount++;
+            $HashRecords[$recordKind][] = hex2bin($definitionRecord['value']).pack('V', $recordStart); }
+          if ($recordKind === 'host' or $recordKind === 'url') $Defs[$recordKind][strtolower(trim($definitionRecord['value']))] = $definitionRecord;
+          // / A name or a data indicator has no shape to look up, so it is searched for directly.
+          if ($recordKind === 'name' or $recordKind === 'data') $Defs[$recordKind][] = $definitionRecord; } } } }
+  if ($defsHandle !== FALSE) fclose($defsHandle);
+  processOutput('Found '.$usableCount.' definitions.', 'log', 0, FALSE, FALSE, FALSE);
+  processOutput('Definitions by kind:  '.count($HashRecords['md5']).' md5, '.count($HashRecords['sha1']).' sha1, '.count($HashRecords['sha256']).' sha256, '.count($Defs['name']).' name, '.count($Defs['data']).' data, '.count($Defs['host']).' host, '.count($Defs['url']).' url.', 'log', 0, FALSE, FALSE, FALSE);
+  if ($malformedCount > 0) processOutput('Ignored '.countWithNoun($malformedCount, 'malformed definition record', 'malformed definition records').'.', 'warning', 0, TRUE, FALSE, FALSE);
+  if ($retiredFormatCount > 0) processOutput('The definitions file holds '.countWithNoun($retiredFormatCount, 'record', 'records').' in the retired tab delimited format, which is no longer read. Rebuild it with the ScanCore_Definitions builder.', 'error', 540, TRUE, TRUE, FALSE);
+  if ($usableCount < 1) processOutput('The definitions file contains no usable definitions:  '.$DefsFile, 'error', 510, TRUE, TRUE, FALSE);
+  else $RecordsRead = TRUE;
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($defsHandle, $rawLine, $recordBody, $recordKind, $lineOffset, $recordStart, $hashCount, $usableCount, $malformedCount, $retiredFormatCount, $recordParsed, $definitionRecord, $DefsFile);
+  return array($RecordsRead, $Defs, $HashRecords); }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to load the definitions, from a packed index where a valid one exists.
+// / A valid index means that the definitions file is not read again until a hash matches.
+// / An index is built for a set of hashes large enough to be worth a second file on disk.
+// / Returns whether the definitions were loaded, the definitions, the hash of the definitions file & the length of the longest indicator, in that order.
+function loadDefs($DefsFile) {
+  // / Set variables.
+  global $UseHashIndex, $HashIndexThreshold, $RebuildHashIndex, $HashIndex, $HashIndexActive, $MinimumDataSignatureLength;
   $DefsLoaded = FALSE;
   $Defs = array('md5' => array(), 'sha1' => array(), 'sha256' => array(), 'name' => array(), 'data' => array(), 'host' => array(), 'url' => array());
+  $DefData = '';
+  $DefsLongestSignature = 0;
   $HashIndex = array('md5' => '', 'sha1' => '', 'sha256' => '', 'counts' => array('md5' => 0, 'sha1' => 0, 'sha256' => 0), 'strings' => array());
   $HashIndexActive = FALSE;
   $indexFile = hashIndexPath($DefsFile);
   $indexLoaded = FALSE;
-  $hashRecords = array('md5' => array(), 'sha1' => array(), 'sha256' => array());
-  $lineOffset = $hashTotal = $hashCount = 0;
-  $DefData = '';
-  $DefsLongestSignature = 0;
-  $defsHandle = FALSE;
-  $rawLine = '';
-  $recordStart = 0;
-  $recordParsed = FALSE;
-  $definitionRecord = array();
-  $recordBody = '';
-  $usableCount = $malformedCount = $retiredFormatCount = 0;
+  $hashRecords = $definitionRecord = array();
+  $hashTotal = $usableCount = $shortCount = $definitionKey = 0;
+  $indicatorKind = '';
   if (!file_exists($DefsFile)) processOutput('Cannot load the definitions file:  '.$DefsFile, 'error', 500, TRUE, TRUE, TRUE);
   else {
-    processOutput('Loaded the definitions file:  '.$DefsFile, 'log', 0, FALSE, FALSE, FALSE);
-    $DefData = hash_file('sha256', $DefsFile);
-    // / A valid index means the definitions file is never read at all, which is the
-    // / whole point. A million hashes cost fifteen milliseconds instead of eleven seconds.
+    processOutput('Loading the definitions file:  '.$DefsFile, 'log', 0, FALSE, FALSE, FALSE);
+    $DefData = strval(hash_file('sha256', $DefsFile));
     if ($UseHashIndex && !$RebuildHashIndex) list($indexLoaded, $HashIndex) = loadHashIndex($indexFile, $DefData);
     if ($indexLoaded) {
       $HashIndexActive = TRUE;
-      $Defs['name'] = isset($HashIndex['strings']['name']) ? $HashIndex['strings']['name'] : array();
-      $Defs['data'] = isset($HashIndex['strings']['data']) ? $HashIndex['strings']['data'] : array();
-      $Defs['host'] = isset($HashIndex['strings']['host']) ? $HashIndex['strings']['host'] : array();
-      $Defs['url'] = isset($HashIndex['strings']['url']) ? $HashIndex['strings']['url'] : array();
-      $DefsLongestSignature = isset($HashIndex['strings']['longest']) ? intval($HashIndex['strings']['longest']) : 0;
+      foreach (array('name', 'data', 'host', 'url') as $indicatorKind) if (isset($HashIndex['strings'][$indicatorKind]) && is_array($HashIndex['strings'][$indicatorKind])) $Defs[$indicatorKind] = $HashIndex['strings'][$indicatorKind];
       $usableCount = $HashIndex['counts']['md5'] + $HashIndex['counts']['sha1'] + $HashIndex['counts']['sha256'] + count($Defs['name']) + count($Defs['data']) + count($Defs['host']) + count($Defs['url']);
       processOutput('Loaded '.$usableCount.' definitions from the packed index.', 'log', 0, FALSE, FALSE, FALSE);
       $DefsLoaded = TRUE; }
     else {
-    // / Read the file a line at a time. Loading every line into an array first costs
-    // / more than the definitions themselves & is what made a large set impossible.
-    $defsHandle = @fopen($DefsFile, 'rb');
-    if ($defsHandle === FALSE) processOutput('Cannot open the definitions file for reading:  '.$DefsFile, 'error', 500, TRUE, TRUE, TRUE);
-    while ($defsHandle !== FALSE && ($rawLine = fgets($defsHandle)) !== FALSE) {
-      // / Remember where each line starts, so a matching hash can find its own record.
-      $recordStart = $lineOffset;
-      $lineOffset = $lineOffset + strlen($rawLine);
-      redeclare($recordBody, trim($rawLine));
-      if ($recordBody !== '' && substr($recordBody, 0, 1) !== '#') {
-        // / Recognize the retired tab delimited format & say so, rather than reading nothing.
-        if (strpos($recordBody, "\t") !== FALSE && strpos($recordBody, '=') === FALSE) $retiredFormatCount++;
-        else {
-          list($recordParsed, $definitionRecord) = parseDefinitionRecord($recordBody);
-          if (!$recordParsed) $malformedCount++;
-          else {
-            // / A hash, a host & a url are all looked up by their own value, so the cost of
-            // / holding one does not grow with how many of them there are.
-            if ($definitionRecord['kind'] === 'md5' or $definitionRecord['kind'] === 'sha1' or $definitionRecord['kind'] === 'sha256') {
-              // / Hold the whole record only while the set is small enough not to be indexed.
-              // / Above that the packed record below is the only copy that is kept.
-              if (!$UseHashIndex or $hashCount < $HashIndexThreshold) $Defs[$definitionRecord['kind']][strtolower($definitionRecord['value'])] = $definitionRecord;
-              $hashCount++;
-              // / Pack the hash with the offset of its own line, ready to be indexed.
-              $hashRecords[$definitionRecord['kind']][] = hex2bin(strtolower($definitionRecord['value'])).pack('V', $recordStart); }
-            else {
-              if ($definitionRecord['kind'] === 'host' or $definitionRecord['kind'] === 'url') $Defs[$definitionRecord['kind']][strtolower(trim($definitionRecord['value']))] = $definitionRecord;
-              else {
-                // / A data or name indicator has no shape, so it is searched for directly.
-                $Defs[$definitionRecord['kind']][] = $definitionRecord;
-                if (strlen($definitionRecord['value']) > $DefsLongestSignature) $DefsLongestSignature = strlen($definitionRecord['value']); } }
-            $usableCount++; } } } }
-    if ($defsHandle !== FALSE) fclose($defsHandle);
-    processOutput('Found '.$usableCount.' definitions.', 'log', 0, FALSE, FALSE, FALSE);
-    processOutput('Definitions by kind:  '.count($Defs['md5']).' md5, '.count($Defs['sha1']).' sha1, '.count($Defs['sha256']).' sha256, '.count($Defs['name']).' name, '.count($Defs['data']).' data, '.count($Defs['host']).' host, '.count($Defs['url']).' url.', 'log', 0, FALSE, FALSE, FALSE);
-    if ($malformedCount > 0) processOutput('Ignored '.$malformedCount.' malformed definition records.', 'warning', 0, TRUE, FALSE, FALSE);
-    // / A whole file in the retired format is an upgrade that never finished, not a typo.
-    if ($retiredFormatCount > 0) processOutput('The definitions file holds '.$retiredFormatCount.' records in the retired tab delimited format, which is no longer read. Rebuild it with the ScanCore_Definitions builder.', 'error', 540, TRUE, TRUE, FALSE);
-    if ($usableCount < 1) processOutput('The definitions file contains no usable definitions:  '.$DefsFile, 'error', 510, TRUE, TRUE, FALSE);
-    else $DefsLoaded = TRUE;
-    // / Build an index only when there are enough hashes for it to be worth the file.
-    // / A small set is cheaper to parse than to index, & needs no second file on disk.
-    $hashTotal = count($hashRecords['md5']) + count($hashRecords['sha1']) + count($hashRecords['sha256']);
-    if ($DefsLoaded && $UseHashIndex && $hashTotal >= $HashIndexThreshold) {
-      // / Search the packed records from this run onward, whether or not the file gets written.
-      $HashIndex = packHashSections($hashRecords);
-      $HashIndexActive = TRUE;
-      $Defs['md5'] = $Defs['sha1'] = $Defs['sha256'] = array();
-      processOutput('Building a packed index for '.$hashTotal.' hashes.', 'log', 0, TRUE, FALSE, FALSE);
-      buildHashIndex($DefsFile, $indexFile, $hashRecords, array('name' => $Defs['name'], 'data' => $Defs['data'], 'host' => $Defs['host'], 'url' => $Defs['url'], 'longest' => $DefsLongestSignature), $DefData); }
-    // / Remove a stale index when this set is too small to keep one.
-    if ($DefsLoaded && $hashTotal < $HashIndexThreshold) if (file_exists($indexFile)) @unlink($indexFile); } }
+      list($DefsLoaded, $Defs, $hashRecords) = readDefinitionRecords($DefsFile);
+      $hashTotal = count($hashRecords['md5']) + count($hashRecords['sha1']) + count($hashRecords['sha256']);
+      if ($DefsLoaded && $UseHashIndex && $hashTotal >= $HashIndexThreshold) {
+        // / The packed records are searched from this run onward, whether or not the index file can be written.
+        $HashIndex = packHashSections($hashRecords);
+        $HashIndexActive = TRUE;
+        $Defs['md5'] = $Defs['sha1'] = $Defs['sha256'] = array();
+        if (buildHashIndex($DefsFile, $indexFile, $hashRecords, array('name' => $Defs['name'], 'data' => $Defs['data'], 'host' => $Defs['host'], 'url' => $Defs['url']), $DefData)) processOutput('Built a packed index for '.countWithNoun($hashTotal, 'hash', 'hashes').':  '.$indexFile, 'log', 0, TRUE, FALSE, FALSE); }
+      // / A set that is too small to index leaves no index behind.
+      if ($DefsLoaded && $hashTotal < $HashIndexThreshold && file_exists($indexFile)) @unlink($indexFile); }
+    // / A data signature shorter than the configured minimum is never searched for.
+    foreach ($Defs['data'] as $definitionKey => $definitionRecord) if (strlen($definitionRecord['value']) < $MinimumDataSignatureLength) {
+      unset($Defs['data'][$definitionKey]);
+      $shortCount++; }
+    if ($shortCount > 0) processOutput('Ignored '.countWithNoun($shortCount, 'data signature', 'data signatures').' shorter than the MinimumDataSignatureLength of '.$MinimumDataSignatureLength.'.', 'warning', 0, TRUE, FALSE, FALSE);
+    // / The longest indicator decides how much of one chunk is carried into the next.
+    foreach (array('data', 'host', 'url') as $indicatorKind) foreach ($Defs[$indicatorKind] as $definitionRecord) $DefsLongestSignature = max($DefsLongestSignature, strlen($definitionRecord['value'])); }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($defsHandle, $rawLine, $recordBody, $recordStart, $recordParsed, $definitionRecord, $usableCount, $malformedCount, $retiredFormatCount, $indexFile, $indexLoaded, $hashRecords, $lineOffset, $hashTotal, $hashCount);
+  purgeSensitiveMemory($indexFile, $indexLoaded, $hashRecords, $definitionRecord, $hashTotal, $usableCount, $shortCount, $definitionKey, $indicatorKind);
   return array($DefsLoaded, $Defs, $DefData, $DefsLongestSignature); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to record a single detection against a file.
-// / Confidence decides which word opens the line. A whole file hash is an exact match &
-// / opens with Infected. A heuristic opens with Suspicious, so a caller testing for
-// / Infected is never handed a filename pattern with the weight of a confirmed hash.
+// / A detection of high confidence opens its line with Infected, & every other detection opens with Suspicious.
 // / A detection made inside a container names the member it was made in.
+// / The same detection is reported once for a file, however many times it is made.
 function recordDetection($file, $definitionName, $matchType, $matchValue, $confidence, &$fileDetections) {
-  global $DetectionCount, $ReportSuspicious, $MemberContext;
   // / Set variables.
+  global $ReportSuspicious, $MemberContext;
   $DetectionRecorded = FALSE;
   $detectionKey = $definitionName.'|'.$matchType.'|'.$MemberContext;
   $memberText = ($MemberContext !== '') ? ' in '.printableName($MemberContext) : '';
-  $openingWord = 'Suspicious: ';
-  if ($confidence === 'high') $openingWord = 'Infected: ';
-  // / A signature that spans a chunk boundary appears twice, so report it only once.
-  if (!isset($fileDetections[$detectionKey])) {
-    if ($openingWord === 'Infected: ' or $ReportSuspicious) {
-      $fileDetections[$detectionKey] = $confidence;
-      $DetectionCount++;
-      $DetectionRecorded = TRUE;
-      processOutput($openingWord.printableName($file).' ('.$definitionName.', '.$matchType.': '.printableValue($matchValue).$memberText.')', 'log', 0, TRUE, TRUE, FALSE); } }
+  $openingWord = ($confidence === 'high') ? 'Infected: ' : 'Suspicious: ';
+  if (!isset($fileDetections[$detectionKey]) && ($confidence === 'high' or $ReportSuspicious)) {
+    $fileDetections[$detectionKey] = $confidence;
+    $DetectionRecorded = TRUE;
+    processOutput($openingWord.printablePath($file).' ('.$definitionName.', '.$matchType.': '.printableValue($matchValue).$memberText.')', 'log', 0, TRUE, TRUE, FALSE); }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
   purgeSensitiveMemory($detectionKey, $memberText, $openingWord, $file, $definitionName, $matchType, $matchValue, $confidence);
   return $DetectionRecorded; }
@@ -3107,12 +3290,12 @@ function recordDetection($file, $definitionName, $matchType, $matchValue, $confi
 
 // / -----------------------------------------------------------------------------------
 // / A function to decide whether a definition applies to the file being scanned.
-// / A definition with no scope applies everywhere. A scoped definition applies only to
-// / the classifier types the file was identified as, which is how a signature meant for
-// / a PDF stops being tested against every other file on the disk.
+// / A definition with no scope applies to every file.
+// / A scoped definition applies only to a file that was identified as the classifier type it names.
 function definitionIsInScope($definitionRecord, $candidateTypes) {
   // / Set variables.
   $DefinitionIsInScope = FALSE;
+  $candidateType = '';
   if ($definitionRecord['scope'] === '' or strtolower($definitionRecord['scope']) === 'any') $DefinitionIsInScope = TRUE;
   else {
     if (is_array($candidateTypes)) foreach ($candidateTypes as $candidateType) if (strtolower($definitionRecord['scope']) === strtolower($candidateType)) $DefinitionIsInScope = TRUE; }
@@ -3122,41 +3305,18 @@ function definitionIsInScope($definitionRecord, $candidateTypes) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to pull every host shaped & url shaped run of text out of a block of data.
-// / This exists so a host indicator costs nothing to add. Searching the data once for
-// / each indicator means the cost grows with the size of the feed, & a feed of fifty
-// / thousand hosts takes twenty minutes where four hundred takes eight seconds.
-// / Extracting once & looking up what was found is the same trick that makes a hash
-// / indicator free, & it holds however large the feed becomes.
-function extractNetworkCandidates($haystack) {
-  // / Set variables.
-  $Candidates = array('hosts' => array(), 'urls' => array());
-  $hostMatches = $urlMatches = array();
-  // / A url is anything with a scheme, stopping at whitespace or a quoting character.
-  preg_match_all('#[a-z][a-z0-9+.\-]{1,15}://[^\s"\'<>()\[\]\\\\]{4,2048}#i', $haystack, $urlMatches);
-  // / A host is a run of name characters holding at least one dot, which covers a dotted
-  // / quad as well. The first label & the rest of the run are each taken in one step
-  // / with nothing given back, so the search is linear however long the run is.
-  $hostsSearched = preg_match_all('#(?<![a-z0-9\-])[a-z0-9\-]++\.[a-z0-9.\-]++#i', $haystack, $hostMatches);
-  // / A search the pattern engine gave up on would otherwise look like a clean block.
-  if ($hostsSearched === FALSE) processOutput('Cannot search a block of data for host names, host indicators in it were not matched.', 'warning', 0, TRUE, TRUE, FALSE);
-  if (isset($urlMatches[0])) $Candidates['urls'] = $urlMatches[0];
-  if (isset($hostMatches[0])) $Candidates['hosts'] = $hostMatches[0];
-  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($hostMatches, $urlMatches, $haystack, $hostsSearched);
-  return $Candidates; }
-// / -----------------------------------------------------------------------------------
-
-// / -----------------------------------------------------------------------------------
-// / A function to look a host candidate up, walking up its labels as it goes.
-// / An indicator naming evil.example has to catch www.evil.example, so each candidate is
-// / tried whole & then with its leftmost label removed, until the labels run out.
+// / A function to look a host candidate up, removing its leftmost label after each miss.
+// / An indicator that names evil.example therefore matches www.evil.example as well.
+// / Returns the indicator that matched, or an empty string.
 function lookupHostIndicator($hostCandidate, $hostIndex) {
   // / Set variables.
   $MatchedKey = '';
-  // / A name is never longer than 253 characters, so only the end of a longer run counts.
-  $workingHost = strtolower(trim(substr($hostCandidate, -253), '.-'));
+  $workingHost = strtolower($hostCandidate);
   $dotPosition = 0;
+  // / A host name is never longer than 253 characters, so only the end of a longer run is looked up.
+  // / That end begins after a dot, so a label is never read from its middle.
+  if (strlen($workingHost) > 253) $workingHost = strval(strstr(substr($workingHost, -253), '.'));
+  $workingHost = trim($workingHost, '.-');
   while ($workingHost !== '' && $MatchedKey === '') {
     if (isset($hostIndex[$workingHost])) $MatchedKey = $workingHost;
     else {
@@ -3169,46 +3329,69 @@ function lookupHostIndicator($hostCandidate, $hostIndex) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to test a block of file content against the content indicators.
-// / A data indicator is an arbitrary run of bytes with no shape, so it still needs a
-// / search of its own. A host or url has a shape, so the data is read once & whatever
-// / was found is looked up. That is why a url feed may be large & a data feed may not.
-// / None of these are ever tested against the file path.
+// / A function to look up every host or every url that a block of data holds.
+// / The kind is host or url, & the index holds the indicators of that kind under their own values.
+// / A url is a scheme followed by anything up to whitespace or a quoting character, & it is looked up whole.
+// / A host is a run of name characters that holds at least one dot, which covers a dotted quad as well.
+// / The block is searched one match at a time, so the memory a search needs does not grow with what it finds.
+// / Returns the number of indicators that matched.
+function matchNetworkIndicators($file, $haystack, $indicatorKind, $indicatorIndex, $candidateTypes, &$fileDetections) {
+  // / Set variables.
+  $MatchesFound = 0;
+  // / Each part of the host pattern takes its run in one step & gives nothing back, so the search stays linear.
+  $candidatePattern = ($indicatorKind === 'url') ? '#[a-z][a-z0-9+.\-]{1,15}://[^\s"\'<>()\[\]\\\\]{4,2048}#i' : '#(?<![a-z0-9\-])[a-z0-9\-]++\.[a-z0-9.\-]++#i';
+  $matchType = ($indicatorKind === 'url') ? 'URL Match' : 'Host Match';
+  $searchOffset = 0;
+  $searchResult = 1;
+  $candidateMatch = array();
+  $matchedKey = '';
+  while ($searchResult === 1) {
+    redeclare($searchResult, preg_match($candidatePattern, $haystack, $candidateMatch, PREG_OFFSET_CAPTURE, $searchOffset));
+    if ($searchResult === 1) {
+      $searchOffset = $candidateMatch[0][1] + strlen($candidateMatch[0][0]);
+      if ($indicatorKind === 'url') redeclare($matchedKey, strtolower(rtrim($candidateMatch[0][0], '.,;:)]}\'"')));
+      else redeclare($matchedKey, lookupHostIndicator($candidateMatch[0][0], $indicatorIndex));
+      if ($matchedKey !== '' && isset($indicatorIndex[$matchedKey])) if (definitionIsInScope($indicatorIndex[$matchedKey], $candidateTypes)) {
+        recordDetection($file, $indicatorIndex[$matchedKey]['name'], $matchType, $indicatorIndex[$matchedKey]['value'], $indicatorIndex[$matchedKey]['confidence'], $fileDetections);
+        $MatchesFound++; } } }
+  // / A search that the pattern engine gave up on must not read as a block with nothing in it.
+  if ($searchResult === FALSE) processOutput('Cannot search a block of data for '.$indicatorKind.' indicators, so any in it were not matched.', 'warning', 0, TRUE, TRUE, FALSE);
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($candidatePattern, $matchType, $searchOffset, $searchResult, $candidateMatch, $matchedKey, $haystack, $indicatorKind, $indicatorIndex, $candidateTypes, $file);
+  return $MatchesFound; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to test a block of file content against the data, host & url indicators.
+// / A data indicator is searched for directly, so every one of them costs a search of its own.
+// / A host or a url is found in the block & looked up, whatever the number of indicators.
+// / None of these are ever tested against the path of the file.
+// / Returns the number of indicators that matched.
 function matchContentIndicators($file, $haystack, $Defs, $candidateTypes, &$fileDetections) {
   // / Set variables.
   $MatchesFound = 0;
-  $networkCandidates = array();
-  $matchedKey = '';
+  $definitionRecord = array();
   foreach ($Defs['data'] as $definitionRecord) if (definitionIsInScope($definitionRecord, $candidateTypes)) {
     if (stripos($haystack, $definitionRecord['value']) !== FALSE) {
       recordDetection($file, $definitionRecord['name'], 'Data Match', $definitionRecord['value'], $definitionRecord['confidence'], $fileDetections);
       $MatchesFound++; } }
-  // / Read the data once for anything network shaped, but only when something is looking.
-  if (count($Defs['host']) > 0 or count($Defs['url']) > 0) {
-    $networkCandidates = extractNetworkCandidates($haystack);
-    foreach ($networkCandidates['urls'] as $urlCandidate) {
-      redeclare($matchedKey, strtolower(rtrim($urlCandidate, '.,;:)]}\'"')));
-      if (isset($Defs['url'][$matchedKey])) if (definitionIsInScope($Defs['url'][$matchedKey], $candidateTypes)) {
-        recordDetection($file, $Defs['url'][$matchedKey]['name'], 'URL Match', $Defs['url'][$matchedKey]['value'], $Defs['url'][$matchedKey]['confidence'], $fileDetections);
-        $MatchesFound++; } }
-    foreach ($networkCandidates['hosts'] as $hostCandidate) {
-      redeclare($matchedKey, lookupHostIndicator($hostCandidate, $Defs['host']));
-      if ($matchedKey !== '') if (definitionIsInScope($Defs['host'][$matchedKey], $candidateTypes)) {
-        recordDetection($file, $Defs['host'][$matchedKey]['name'], 'Host Match', $Defs['host'][$matchedKey]['value'], $Defs['host'][$matchedKey]['confidence'], $fileDetections);
-        $MatchesFound++; } } }
+  // / The block is only searched for urls or for hosts when an indicator of that kind is loaded.
+  if (count($Defs['url']) > 0) $MatchesFound = $MatchesFound + matchNetworkIndicators($file, $haystack, 'url', $Defs['url'], $candidateTypes, $fileDetections);
+  if (count($Defs['host']) > 0) $MatchesFound = $MatchesFound + matchNetworkIndicators($file, $haystack, 'host', $Defs['host'], $candidateTypes, $fileDetections);
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($definitionRecord, $networkCandidates, $urlCandidate, $hostCandidate, $matchedKey, $haystack, $candidateTypes, $file);
+  purgeSensitiveMemory($definitionRecord, $haystack, $candidateTypes, $file);
   return $MatchesFound; }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
 // / A function to test the name of a file against the name indicators.
-// / Only the file name is tested. The directories above it belong to whoever runs the
-// / scan & have nothing to do with what the file is.
+// / Only the name of the file is tested, & never the folders above it.
+// / Returns the number of indicators that matched.
 function matchNameIndicators($file, $Defs, &$fileDetections) {
   // / Set variables.
   $MatchesFound = 0;
   $fileName = basename($file);
+  $definitionRecord = array();
   foreach ($Defs['name'] as $definitionRecord) {
     if (stripos($fileName, $definitionRecord['value']) !== FALSE) {
       recordDetection($file, $definitionRecord['name'], 'Name Match', $definitionRecord['value'], $definitionRecord['confidence'], $fileDetections);
@@ -3219,257 +3402,307 @@ function matchNameIndicators($file, $Defs, &$fileDetections) {
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to test the computed hashes of a file against the hash indicators.
-// / Each hash is one array lookup, so the cost does not grow with the size of the set.
+// / A function to test the hashes of a file against the hash definitions.
+// / A hash is found by one lookup, in the definitions or in the packed index, whichever is in use.
+// / The packed index holds only where a record is, so the record is read from the definitions file once its hash has matched.
+// / Returns the number of hashes that matched.
 function matchHashSignatures($file, $md5Hash, $sha1Hash, $sha256Hash, $Defs, &$fileDetections) {
-  global $HashIndex, $HashIndexActive, $DefsFile;
   // / Set variables.
+  global $HashIndex, $HashIndexActive, $DefsFile;
   $MatchesFound = 0;
   $indexOffset = 0;
-  $indexRecord = array();
+  $matchedRecord = array();
   $recordFound = FALSE;
+  $hashKind = $computedHash = '';
   $hashWidths = array('md5' => 16, 'sha1' => 20, 'sha256' => 32);
   $computedHashes = array('md5' => $md5Hash, 'sha1' => $sha1Hash, 'sha256' => $sha256Hash);
-  // / A packed index answers the same question without holding a record per hash.
-  if ($HashIndexActive) {
-    foreach ($hashWidths as $hashKind => $hashWidth) if ($HashIndex['counts'][$hashKind] > 0) {
-      redeclare($indexOffset, lookupPackedHash($HashIndex[$hashKind], $HashIndex['counts'][$hashKind], $hashWidth, hex2bin($computedHashes[$hashKind])));
-      if ($indexOffset >= 0) {
-        // / Only now, with a match in hand, is the definitions file read for the name.
-        list($recordFound, $indexRecord) = readDefinitionAtOffset($DefsFile, $indexOffset);
-        if ($recordFound) {
-          recordDetection($file, $indexRecord['name'], strtoupper($hashKind).' Hash Match', $computedHashes[$hashKind], $indexRecord['confidence'], $fileDetections);
-          $MatchesFound++; } } } }
-  else {
-  if (isset($Defs['md5'][$md5Hash])) {
-    recordDetection($file, $Defs['md5'][$md5Hash]['name'], 'MD5 Hash Match', $md5Hash, $Defs['md5'][$md5Hash]['confidence'], $fileDetections);
-    $MatchesFound++; }
-  if (isset($Defs['sha1'][$sha1Hash])) {
-    recordDetection($file, $Defs['sha1'][$sha1Hash]['name'], 'SHA1 Hash Match', $sha1Hash, $Defs['sha1'][$sha1Hash]['confidence'], $fileDetections);
-    $MatchesFound++; }
-  if (isset($Defs['sha256'][$sha256Hash])) {
-    recordDetection($file, $Defs['sha256'][$sha256Hash]['name'], 'SHA256 Hash Match', $sha256Hash, $Defs['sha256'][$sha256Hash]['confidence'], $fileDetections);
-    $MatchesFound++; } }
+  foreach ($computedHashes as $hashKind => $computedHash) {
+    redeclare($recordFound, FALSE);
+    if ($HashIndexActive) {
+      if ($HashIndex['counts'][$hashKind] > 0) {
+        redeclare($indexOffset, lookupPackedHash($HashIndex[$hashKind], $HashIndex['counts'][$hashKind], $hashWidths[$hashKind], hex2bin($computedHash)));
+        if ($indexOffset >= 0) list($recordFound, $matchedRecord) = readDefinitionAtOffset($DefsFile, $indexOffset); } }
+    else {
+      if (isset($Defs[$hashKind][$computedHash])) {
+        $recordFound = TRUE;
+        $matchedRecord = $Defs[$hashKind][$computedHash]; } }
+    if ($recordFound) {
+      recordDetection($file, $matchedRecord['name'], strtoupper($hashKind).' Hash Match', $computedHash, $matchedRecord['confidence'], $fileDetections);
+      $MatchesFound++; } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($indexOffset, $indexRecord, $recordFound, $hashWidths, $computedHashes, $md5Hash, $sha1Hash, $sha256Hash, $file, $hashKind, $hashWidth);
+  purgeSensitiveMemory($indexOffset, $matchedRecord, $recordFound, $hashKind, $computedHash, $hashWidths, $computedHashes, $md5Hash, $sha1Hash, $sha256Hash, $file);
   return $MatchesFound; }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to hash a file & check it for viruses against the static virus definitions.
-// / The file is read once, in chunks, while all three hashes are computed alongside.
-// / An overlap is carried between chunks so a signature spanning a boundary still matches.
-// / The structure of an image or a container is inspected afterwards, whether or not
-// / classification is switched on.
-function virusCheck($file, $Defs, $DefData, $MemoryLimit, $ChunkSize, $DefsLongestSignature) {
-  global $Infected, $Suspicious, $FileCount, $DefsRealPath, $ReportRealPath, $IncompleteCount, $MemberContext;
-  global $Classifiers, $ClassifiersLoaded, $ClassifyContent, $ClassifierLongestToken, $HandlerFileCount, $CodeFileCount, $InspectArchivedContent, $InspectImages;
+// / A function to measure the unbroken run of text that a block of data ends with.
+// / A run is broken by a space, a control character, a quote, a bracket, a backslash or a byte that is not text.
+// / Those are what end a host name, a url & an identifier, so a block that is cut at one of them cuts none of the three.
+// / Returns the length of the run, which is 0 where the block ends on a break or where no break is within 255 bytes of its end.
+function trailingRunLength($blockText) {
   // / Set variables.
-  $CheckComplete = FALSE;
-  $fileDetections = array();
-  $fileIsScannable = TRUE;
-  $targetPath = realpath($file);
-  $displayFile = printableName($file);
-  $fileSize = 0;
-  $readSize = $overlapSize = 0;
-  $handle = $structureHandle = FALSE;
-  $buffer = $overlap = $window = '';
-  $md5Context = $sha1Context = $sha256Context = NULL;
-  $md5Hash = $sha1Hash = $sha256Hash = '';
-  $readFailed = FALSE;
-  $handlerHits = $languageHits = $candidateTypes = $scopeTypes = $inspection = $hiddenDirectory = array();
-  $fileExtension = $extensionLanguage = $contentLanguage = $classifyMode = $magicType = $fileHeader = $containerFormat = $imageFormat = '';
-  $classifyActive = ($ClassifyContent && $ClassifiersLoaded);
-  $containerIsWalked = FALSE;
-  $MemberContext = '';
-  // / Never scan our own definitions file, which is full of signatures by design.
-  if ($targetPath !== FALSE && $targetPath === $DefsRealPath) $fileIsScannable = FALSE;
-  // / Never scan our own report file, which quotes a signature every time one matches.
-  if ($targetPath !== FALSE && $targetPath === $ReportRealPath) $fileIsScannable = FALSE;
-  if ($targetPath === FALSE or !is_file($file)) $fileIsScannable = FALSE;
-  if ($fileIsScannable && !is_readable($file)) {
-    $fileIsScannable = FALSE;
-    processOutput('Cannot open a file for reading, it was skipped:  '.$displayFile, 'error', 610, TRUE, FALSE, FALSE); }
-  if ($fileIsScannable) {
-    processOutput('Scanning file:  '.$displayFile, 'log', 0, TRUE, FALSE, FALSE);
-    $FileCount++;
-    $fileSize = intval(@filesize($file));
-    // / Read the opening bytes once, to identify an image or a container by its content.
-    $fileHeader = readFileHeader($file, 512);
-    $fileExtension = fileExtensionOf($file);
-    $containerFormat = containerFormatOf($fileHeader);
-    $imageFormat = imageFormatOf($fileHeader);
-    $containerIsWalked = ($containerFormat !== '' && $InspectArchivedContent);
-    // / Decide up front what this file needs, so the reader only searches what matters.
-    // / A file whose extension already names a language needs no content search at all.
-    if ($classifyActive) {
-      $magicType = magicTypeFor($Classifiers, $fileHeader);
-      $extensionLanguage = languageForExtension($Classifiers, $fileExtension);
-      $candidateTypes = typesForExtension($Classifiers, $fileExtension);
-      // / Remember what this file honestly claims to be, separately from what gets
-      // / searched. A definition scope is a statement about the file & must never be
-      // / satisfied by the fallback that searches an unknown file against every type.
-      $scopeTypes = $candidateTypes;
-      // / A magic signature outranks an extension, because the bytes cannot be renamed.
-      if ($magicType !== '') {
-        $classifyMode = 'handlers';
-        $candidateTypes = array($magicType);
-        $scopeTypes = array($magicType); }
-      else {
-        if ($extensionLanguage !== '') $classifyMode = 'language';
-        else {
-          if (count($candidateTypes) > 0) $classifyMode = 'handlers';
-          else {
-            // / An extension nothing claims is searched against every declared type.
-            $classifyMode = 'unknown';
-            $candidateTypes = array_keys($Classifiers['handlers']);
-            // / An image is the exception. Compressed pixels hold every short token by chance.
-            // / Code inside an image is reported by the embedded code signatures instead.
-            if ($imageFormat !== '') $classifyMode = ''; } } } }
-    // / Announce a file large enough to need more than a single read.
-    if ($fileSize >= $MemoryLimit) processOutput('Chunking file:  '.$displayFile, 'log', 0, TRUE, FALSE, FALSE);
-    $handle = @fopen($file, 'rb');
-    // / A file that cannot be opened is skipped. It does not stop the rest of the scan.
-    if ($handle === FALSE) {
-      $fileIsScannable = FALSE;
-      processOutput('Cannot open a file for reading, it was skipped:  '.$displayFile, 'error', 610, TRUE, FALSE, FALSE); }
-    else {
-      $md5Context = hash_init('md5');
-      $sha1Context = hash_init('sha1');
-      $sha256Context = hash_init('sha256');
-      // / Read no more than one chunk at a time so a huge file cannot exhaust memory.
-      $readSize = $ChunkSize;
-      if ($fileSize > 0 && $fileSize < $readSize) $readSize = $fileSize;
-      // / Carry enough of the previous chunk to catch a signature that straddles the join.
-      $overlapSize = $DefsLongestSignature - 1;
-      // / A handler match looks ahead past its token, so the tail must carry that too.
-      if ($classifyMode !== '' && ($ClassifierLongestToken + 256) > $overlapSize) $overlapSize = $ClassifierLongestToken + 256;
-      if ($imageFormat !== '' && $overlapSize < 64) $overlapSize = 64;
-      if ($overlapSize < 0) $overlapSize = 0;
-      if ($overlapSize > intdiv($readSize, 2)) $overlapSize = intdiv($readSize, 2);
-      while ($fileSize > 0 && !feof($handle)) {
-        redeclare($buffer, fread($handle, $readSize));
-        if ($buffer === FALSE) {
-          $readFailed = TRUE;
-          break; }
-        if ($buffer !== '') {
-          hash_update($md5Context, $buffer);
-          hash_update($sha1Context, $buffer);
-          hash_update($sha256Context, $buffer);
-          processOutput('Scanning chunk.', 'log', 0, FALSE, FALSE, FALSE);
-          // / Scan the current chunk, prefixed by the tail of the chunk before it.
-          redeclare($window, $overlap.$buffer);
-          matchContentIndicators($file, $window, $Defs, $scopeTypes, $fileDetections);
-          // / Code has no business inside an image, wherever in the file it sits.
-          if ($InspectImages && $imageFormat !== '') matchEmbedSignatures($file, $window, FALSE, $fileDetections);
-          // / Classify the same block while it is already in memory.
-          if ($classifyMode === 'unknown') matchLanguageSignatures($window, $Classifiers, $languageHits);
-          // / A container that will be walked reports its handlers by member instead.
-          if (($classifyMode === 'handlers' or $classifyMode === 'unknown') && !$containerIsWalked) matchHandlerTokens($window, $Classifiers, $candidateTypes, $handlerHits);
-          redeclare($overlap, substr($buffer, 0 - $overlapSize));
-          if ($overlapSize < 1) redeclare($overlap, ''); } }
-      fclose($handle);
-      if ($readFailed) processOutput('Cannot read the whole of a file, results may be incomplete:  '.$displayFile, 'error', 600, TRUE, TRUE, FALSE);
-      $md5Hash = hash_final($md5Context);
-      $sha1Hash = hash_final($sha1Context);
-      $sha256Hash = hash_final($sha256Context);
-      // / Double check that the file we scanned is not a copy of the loaded definitions.
-      if ($sha256Hash === $DefData) $fileDetections = array();
-      else {
-        // / Match the file name, which is a different question from its content.
-        matchNameIndicators($file, $Defs, $fileDetections);
-        matchHashSignatures($file, $md5Hash, $sha1Hash, $sha256Hash, $Defs, $fileDetections);
-        $inspection = newInspectionState($candidateTypes);
-        $structureHandle = ($fileSize > 0) ? @fopen($file, 'rb') : FALSE;
-        if ($structureHandle !== FALSE) {
-          if ($InspectImages) {
-            if ($imageFormat === 'png') inspectPngStream($file, $structureHandle, $fileSize, $fileDetections);
-            // / A file named as a png that is not one is dressed as something it is not.
-            if (($fileExtension === 'png' or $fileExtension === 'apng') && $imageFormat !== 'png') recordDetection($file, 'Masquerade.PNG', 'Structure Match', 'the file is named as a png & does not begin with a png signature', 'medium', $fileDetections); }
-          if ($InspectArchivedContent) {
-            if ($containerFormat !== '') inspectContainerHandle($file, $structureHandle, $fileSize, $containerFormat, '', 0, $fileDetections, $handlerHits, $inspection);
-            else {
-              // / A zip is read from its end, so one can hide behind the header of another format.
-              $hiddenDirectory = findZipDirectory($structureHandle, $fileSize);
-              if ($hiddenDirectory['found'] && $hiddenDirectory['entries'] > 0) {
-                if ($imageFormat !== '') recordDetection($file, 'Polyglot.Archive.Hidden', 'Structure Match', 'a zip archive of '.countWithNoun($hiddenDirectory['entries'], 'entry', 'entries').' sits behind a '.$imageFormat.' header', 'medium', $fileDetections);
-                inspectContainerHandle($file, $structureHandle, $fileSize, 'zip', 'appended archive', 0, $fileDetections, $handlerHits, $inspection); } } }
-          fclose($structureHandle); }
-        $MemberContext = '';
-        // / Say plainly when part of a file could not be looked at, & why.
-        if (count($inspection['incomplete']) > 0) {
-          $IncompleteCount++;
-          processOutput('Incomplete: '.$displayFile.' ('.implode('; ', $inspection['incomplete']).')', 'log', 0, TRUE, TRUE, FALSE); }
-        // / Count the file once, under the strongest verdict any of its matches carried.
-        if (count($fileDetections) > 0) {
-          if (in_array('high', $fileDetections, TRUE)) $Infected++;
-          else $Suspicious++; }
-        // / An extension that names a language settles the question by itself.
-        if ($classifyMode === 'language') $contentLanguage = $extensionLanguage;
-        // / An unclaimed extension is decided by how much of a language it carries.
-        if ($classifyMode === 'unknown') $contentLanguage = resolveContentLanguage($languageHits, $Classifiers);
-        // / Executable code is reported as code & is never classified for handlers.
-        if ($contentLanguage !== '') {
-          $CodeFileCount++;
-          processOutput('Classified: '.$displayFile.' (File may contain executable code - Detected Language: '.$contentLanguage.')', 'log', 0, TRUE, TRUE, FALSE); }
-        else {
-          if (count($handlerHits) > 0) {
-            $HandlerFileCount++;
-            processOutput('Classified: '.$displayFile.' (File may contain file or URL handlers - '.describeHandlerHits($handlerHits).')', 'log', 0, TRUE, TRUE, FALSE); } } }
-      $CheckComplete = TRUE; } }
-  // / A file we deliberately skipped is not a failure, so the check still reports complete.
-  if (!$fileIsScannable) $CheckComplete = TRUE;
+  $TrailingRunLength = 0;
+  $runMatch = array();
+  if (preg_match('/[^\x00-\x20\x7F-\xFF"\'<>()\[\]\\\\]+\z/', substr($blockText, -256), $runMatch) === 1) $TrailingRunLength = strlen($runMatch[0]);
+  if ($TrailingRunLength > 255) $TrailingRunLength = 0;
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($buffer, $overlap, $window, $handle, $structureHandle, $md5Context, $sha1Context, $sha256Context, $md5Hash, $sha1Hash, $sha256Hash, $fileDetections, $targetPath, $displayFile, $fileSize, $readSize, $overlapSize, $readFailed, $fileIsScannable, $file, $DefData, $handlerHits, $languageHits, $candidateTypes, $fileExtension, $extensionLanguage, $contentLanguage, $classifyMode, $magicType, $fileHeader, $containerFormat, $imageFormat, $scopeTypes, $inspection, $hiddenDirectory, $classifyActive, $containerIsWalked);
+  purgeSensitiveMemory($runMatch, $blockText);
+  return $TrailingRunLength; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to take the end of a chunk that is carried into the chunk after it.
+// / The end is long enough to hold the longest signature, so a signature that spans two chunks is still found.
+// / It begins at a break in the text, so a name is never read from its middle.
+function carriedTail($chunkText, $tailLength) {
+  // / Set variables.
+  $CarriedTail = '';
+  $tailStart = max(0, strlen($chunkText) - $tailLength);
+  if ($tailLength > 0) {
+    $tailStart = $tailStart - trailingRunLength(substr($chunkText, max(0, $tailStart - 256), min(256, $tailStart)));
+    $CarriedTail = substr($chunkText, $tailStart); }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($tailStart, $chunkText, $tailLength);
+  return $CarriedTail; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to decide how a file is to be classified, before any of it is searched.
+// / A magic signature outranks an extension, because the opening bytes of a file cannot be renamed.
+// / An extension that names a language settles what the file is, & its content is not searched for one.
+// / An extension that nothing claims is searched against every declared type, unless the file is an image.
+// / Returns the plan, which holds the mode, the types to search for, the types the file claims to be & the language its extension names.
+// / The mode is empty, or one of language, handlers & unknown.
+function planClassification($fileExtension, $fileHeader, $imageFormat) {
+  // / Set variables.
+  global $Classifiers;
+  $ClassifyPlan = array('mode' => '', 'candidates' => typesForExtension($Classifiers, $fileExtension), 'scope' => array(), 'language' => languageForExtension($Classifiers, $fileExtension));
+  $magicType = magicTypeFor($Classifiers, $fileHeader);
+  // / A scoped definition applies to what a file claims to be, & never to the types an unknown file is searched against.
+  $ClassifyPlan['scope'] = $ClassifyPlan['candidates'];
+  if ($magicType !== '') {
+    $ClassifyPlan['mode'] = 'handlers';
+    $ClassifyPlan['candidates'] = $ClassifyPlan['scope'] = array($magicType); }
+  else {
+    if ($ClassifyPlan['language'] !== '') $ClassifyPlan['mode'] = 'language';
+    else {
+      if (count($ClassifyPlan['candidates']) > 0) $ClassifyPlan['mode'] = 'handlers';
+      else {
+        $ClassifyPlan['candidates'] = array_keys($Classifiers['handlers']);
+        // / Compressed pixels hold every short token by chance, so the content of an image is not searched for one.
+        if ($imageFormat === '') $ClassifyPlan['mode'] = 'unknown'; } } }
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($magicType, $fileExtension, $fileHeader, $imageFormat);
+  return $ClassifyPlan; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to read a file in chunks, hashing & searching each chunk as it is read.
+// / The end of each chunk is carried into the next, so a signature that spans two chunks is still found.
+// / A full chunk hands back the run of text it ends inside, so the next chunk reads that run whole.
+// / Nothing of a chunk but its carried end is held while the next chunk is read.
+// / Returns whether the whole file was read, its md5 hash, its sha1 hash & its sha256 hash, in that order.
+function scanFileContent($file, $handle, $fileSize, $Defs, $ChunkSize, $DefsLongestSignature, $classifyPlan, $imageFormat, $containerIsWalked, &$fileDetections, &$handlerHits, &$languageHits) {
+  // / Set variables.
+  global $Classifiers, $ClassifierLongestToken, $InspectImages;
+  $ContentRead = TRUE;
+  $Md5Hash = $Sha1Hash = $Sha256Hash = '';
+  $md5Context = hash_init('md5');
+  $sha1Context = hash_init('sha1');
+  $sha256Context = hash_init('sha256');
+  $buffer = $overlap = $window = '';
+  $heldBack = 0;
+  // / A file smaller than one chunk is asked for in one read of its own size.
+  $readSize = ($fileSize > 0 && $fileSize < $ChunkSize) ? $fileSize : $ChunkSize;
+  $overlapSize = max(0, $DefsLongestSignature - 1);
+  $keepReading = ($fileSize > 0 && rewind($handle));
+  // / A handler is recognised by what follows its token, so the end that is carried holds that as well.
+  if ($classifyPlan['mode'] !== '') $overlapSize = max($overlapSize, $ClassifierLongestToken + 256);
+  if ($imageFormat !== '') $overlapSize = max($overlapSize, $ClassifierLongestToken, 64);
+  $overlapSize = min($overlapSize, intdiv($readSize, 2));
+  while ($keepReading) {
+    redeclare($buffer, fread($handle, $readSize));
+    if ($buffer === FALSE) $ContentRead = FALSE;
+    if ($buffer === FALSE or $buffer === '') $keepReading = FALSE;
+    else {
+      redeclare($heldBack, (strlen($buffer) === $ChunkSize) ? trailingRunLength($buffer) : 0);
+      if ($heldBack > 0 && $heldBack < strlen($buffer)) if (fseek($handle, 0 - $heldBack, SEEK_CUR) === 0) redeclare($buffer, substr($buffer, 0, 0 - $heldBack));
+      hash_update($md5Context, $buffer);
+      hash_update($sha1Context, $buffer);
+      hash_update($sha256Context, $buffer);
+      processOutput('Scanning chunk.', 'log', 0, FALSE, FALSE, FALSE);
+      redeclare($window, $overlap.$buffer);
+      matchContentIndicators($file, $window, $Defs, $classifyPlan['scope'], $fileDetections);
+      // / Code has no business inside an image, wherever in the file it sits.
+      if ($InspectImages && $imageFormat !== '') matchEmbedSignatures($file, $window, FALSE, $fileDetections);
+      if ($classifyPlan['mode'] === 'unknown') matchLanguageSignatures($window, $Classifiers, $languageHits);
+      // / A container that is walked reports its handlers by member instead.
+      if (($classifyPlan['mode'] === 'handlers' or $classifyPlan['mode'] === 'unknown') && !$containerIsWalked) matchHandlerTokens($window, $Classifiers, $classifyPlan['candidates'], $handlerHits);
+      redeclare($overlap, carriedTail($buffer, $overlapSize));
+      redeclare($window, '');
+      redeclare($buffer, '');
+      if (feof($handle)) $keepReading = FALSE; } }
+  $Md5Hash = hash_final($md5Context);
+  $Sha1Hash = hash_final($sha1Context);
+  $Sha256Hash = hash_final($sha256Context);
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($md5Context, $sha1Context, $sha256Context, $buffer, $overlap, $window, $heldBack, $readSize, $overlapSize, $keepReading, $file, $handle, $fileSize, $classifyPlan, $imageFormat, $containerIsWalked);
+  return array($ContentRead, $Md5Hash, $Sha1Hash, $Sha256Hash); }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to inspect the structure of a file, as an image, as a container or as both.
+// / A png is walked chunk by chunk, & a file that is only named as a png is reported.
+// / A container is opened & every member of it is inspected in turn.
+// / A zip is read from its end, so a file of any other format is checked for one that sits behind it.
+// / Returns TRUE when there was a structure to inspect.
+function inspectFileStructure($file, $handle, $fileSize, $fileExtension, $containerFormat, $imageFormat, &$fileDetections, &$handlerHits, &$inspection) {
+  // / Set variables.
+  global $InspectImages, $InspectArchivedContent, $MemberContext;
+  $StructureInspected = FALSE;
+  $hiddenDirectory = array();
+  if ($fileSize > 0) {
+    $StructureInspected = TRUE;
+    if ($InspectImages) {
+      if ($imageFormat === 'png') inspectPngStream($file, $handle, $fileSize, $fileDetections);
+      if (($fileExtension === 'png' or $fileExtension === 'apng') && $imageFormat !== 'png') recordDetection($file, 'Masquerade.PNG', 'Structure Match', 'the file is named as a png & does not begin with a png signature', 'medium', $fileDetections); }
+    if ($InspectArchivedContent) {
+      if ($containerFormat !== '') inspectContainerHandle($file, $handle, $fileSize, $containerFormat, '', 0, $fileDetections, $handlerHits, $inspection);
+      else {
+        $hiddenDirectory = findZipDirectory($handle, $fileSize);
+        if ($hiddenDirectory['found'] && $hiddenDirectory['entries'] > 0) {
+          if ($imageFormat !== '') recordDetection($file, 'Polyglot.Archive.Hidden', 'Structure Match', 'a zip archive of '.countWithNoun($hiddenDirectory['entries'], 'entry', 'entries').' sits behind a '.$imageFormat.' header', 'medium', $fileDetections);
+          inspectContainerHandle($file, $handle, $fileSize, 'zip', 'appended archive', 0, $fileDetections, $handlerHits, $inspection); } } } }
+  $MemberContext = '';
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($hiddenDirectory, $file, $handle, $fileSize, $fileExtension, $containerFormat, $imageFormat);
+  return $StructureInspected; }
+// / -----------------------------------------------------------------------------------
+
+// / -----------------------------------------------------------------------------------
+// / A function to scan one file against the definitions, classify it & inspect its structure.
+// / The definitions file in use, a copy of it & the report file in use are never scanned, because each quotes signatures by design.
+// / A file that cannot be opened or read in full is reported as incomplete, & the scan moves on to the next file.
+// / A fault inside the inspection of one file is reported against that file as incomplete, & the scan moves on as well.
+// / The memory limit is applied to the interpreter before the scan starts & is not used here.
+// / Returns the check, the infected count, the file count & the suspicious count, in that order.
+function virusCheck($file, $Defs, $DefData, $MemoryLimit, $ChunkSize, $DefsLongestSignature) {
+  // / Set variables.
+  global $Infected, $Suspicious, $FileCount, $IncompleteCount, $HandlerFileCount, $CodeFileCount, $MemberContext;
+  global $DefsRealPath, $ReportRealPath, $DefsFileSize, $Classifiers, $ClassifiersLoaded, $ClassifyContent, $InspectArchivedContent;
+  $CheckComplete = FALSE;
+  $fileDetections = $handlerHits = $languageHits = $fileStat = array();
+  $targetPath = realpath($file);
+  $displayFile = printablePath($file);
+  $skipReason = $fileHeader = $fileExtension = $containerFormat = $imageFormat = $contentLanguage = $md5Hash = $sha1Hash = $sha256Hash = '';
+  $handle = $contentRead = $containerIsWalked = FALSE;
+  $fileSize = 0;
+  $classifyPlan = array('mode' => '', 'candidates' => array(), 'scope' => array(), 'language' => '');
+  $inspection = newInspectionState(array());
+  $inspectionFault = NULL;
+  $MemberContext = '';
+  if ($targetPath === FALSE or !is_file($file)) $skipReason = 'a path that is not a file';
+  else {
+    if ($targetPath === $DefsRealPath) $skipReason = 'the definitions file in use';
+    if ($targetPath === $ReportRealPath) $skipReason = 'the report file in use';
+    // / A copy of the definitions is as large as the definitions, so only a file of that size is hashed to find out.
+    if ($skipReason === '' && $DefsFileSize > 0 && @filesize($file) === $DefsFileSize) if (@hash_file('sha256', $file) === $DefData) $skipReason = 'a copy of the definitions file in use'; }
+  if ($skipReason !== '') processOutput('Skipped '.$skipReason.':  '.$displayFile, 'log', 0, FALSE, FALSE, FALSE);
+  else {
+    $FileCount++;
+    processOutput('Scanning file:  '.$displayFile, 'log', 0, TRUE, FALSE, FALSE);
+    $handle = @fopen($file, 'rb');
+    if ($handle === FALSE) {
+      processOutput('Cannot open a file for reading, it was skipped:  '.$displayFile, 'error', 610, TRUE, FALSE, FALSE);
+      noteIncomplete($inspection, 'the file could not be opened'); }
+    else {
+      try {
+        $fileStat = fstat($handle);
+        $fileSize = (is_array($fileStat) && isset($fileStat['size'])) ? intval($fileStat['size']) : 0;
+        // / The opening bytes identify an image or a container, whatever the file is named.
+        $fileHeader = strval(fread($handle, 512));
+        $fileExtension = fileExtensionOf($file);
+        $containerFormat = containerFormatOf($fileHeader);
+        $imageFormat = imageFormatOf($fileHeader);
+        $containerIsWalked = ($containerFormat !== '' && $InspectArchivedContent);
+        if ($ClassifyContent && $ClassifiersLoaded) $classifyPlan = planClassification($fileExtension, $fileHeader, $imageFormat);
+        $inspection['types'] = $classifyPlan['candidates'];
+        if ($fileSize > $ChunkSize) processOutput('Chunking file:  '.$displayFile, 'log', 0, TRUE, FALSE, FALSE);
+        list($contentRead, $md5Hash, $sha1Hash, $sha256Hash) = scanFileContent($file, $handle, $fileSize, $Defs, $ChunkSize, $DefsLongestSignature, $classifyPlan, $imageFormat, $containerIsWalked, $fileDetections, $handlerHits, $languageHits);
+        matchNameIndicators($file, $Defs, $fileDetections);
+        // / A hash only means something when the whole file was read.
+        if ($contentRead) matchHashSignatures($file, $md5Hash, $sha1Hash, $sha256Hash, $Defs, $fileDetections);
+        else {
+          processOutput('Cannot read the whole of a file, results may be incomplete:  '.$displayFile, 'error', 600, TRUE, TRUE, FALSE);
+          noteIncomplete($inspection, 'the file could not be read in full'); }
+        inspectFileStructure($file, $handle, $fileSize, $fileExtension, $containerFormat, $imageFormat, $fileDetections, $handlerHits, $inspection); }
+      catch (Throwable $inspectionFault) {
+        $MemberContext = '';
+        processOutput('Cannot finish inspecting a file, the interpreter said '.printableName(collapseToOneLine($inspectionFault->getMessage())).' on line '.$inspectionFault->getLine().':  '.$displayFile, 'error', 640, TRUE, TRUE, FALSE);
+        noteIncomplete($inspection, 'the inspection stopped on an internal fault'); }
+      fclose($handle); }
+    // / Say when part of a file could not be inspected, & why.
+    if (count($inspection['incomplete']) > 0) {
+      $IncompleteCount++;
+      processOutput('Incomplete: '.$displayFile.' ('.implode('; ', $inspection['incomplete']).')', 'log', 0, TRUE, TRUE, FALSE); }
+    // / A file is counted once, under the strongest verdict that any of its detections carried.
+    if (in_array('high', $fileDetections, TRUE)) $Infected++;
+    else { if (count($fileDetections) > 0) $Suspicious++; }
+    // / An extension that names a language settles what a file is, & a file with an unclaimed extension is decided by the signatures it carries.
+    if ($classifyPlan['mode'] === 'language') $contentLanguage = $classifyPlan['language'];
+    if ($classifyPlan['mode'] === 'unknown') $contentLanguage = resolveContentLanguage($languageHits, $Classifiers);
+    // / A file that holds code is reported as code & is not reported for its handlers.
+    if ($contentLanguage !== '') {
+      $CodeFileCount++;
+      processOutput('Classified: '.$displayFile.' (File may contain executable code - Detected Language: '.$contentLanguage.')', 'log', 0, TRUE, TRUE, FALSE); }
+    else {
+      if (count($handlerHits) > 0) {
+        $HandlerFileCount++;
+        processOutput('Classified: '.$displayFile.' (File may contain file or URL handlers - '.describeHandlerHits($handlerHits).')', 'log', 0, TRUE, TRUE, FALSE); } } }
+  $CheckComplete = TRUE;
+  // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
+  purgeSensitiveMemory($fileDetections, $handlerHits, $languageHits, $fileStat, $targetPath, $displayFile, $skipReason, $fileHeader, $fileExtension, $containerFormat, $imageFormat, $contentLanguage, $md5Hash, $sha1Hash, $sha256Hash, $handle, $contentRead, $containerIsWalked, $fileSize, $classifyPlan, $inspection, $inspectionFault, $file);
   return array($CheckComplete, $Infected, $FileCount, $Suspicious); }
 // / -----------------------------------------------------------------------------------
 
 // / -----------------------------------------------------------------------------------
-// / A function to hunt files & folders recursively for scannable items.
-// / A depth limit & a symbolic link rule together stop a linked folder looping forever.
+// / A function to walk a folder & hand every file in it to the checker.
+// / A path that is a file is handed to the checker as it is.
+// / A symbolic link is skipped unless links are followed, & a folder is not opened past the maximum depth.
+// / Returns the scan, the folder count, the file count, the infected count & the suspicious count, in that order.
 function fileScan($folder, $Defs, $DefData, $MemoryLimit, $ChunkSize, $Recursion, $DefsLongestSignature, $currentDepth) {
-  global $SEP, $FileCount, $DirCount, $Infected, $Suspicious, $MaxScanDepth, $FollowSymlinks;
   // / Set variables.
+  global $SEP, $FileCount, $DirCount, $Infected, $Suspicious, $MaxScanDepth, $FollowSymlinks;
   $ScanComplete = FALSE;
-  $files = array();
-  $entry = '';
-  $scanResult = FALSE;
+  $folderEntries = FALSE;
+  $entryName = $entryPath = '';
   $checkComplete = $childComplete = FALSE;
-  $entryIsLink = FALSE;
-  if (!file_exists($folder)) processOutput('The requested scan path no longer exists:  '.$folder, 'error', 300, TRUE, TRUE, FALSE);
+  $displayFolder = printablePath($folder);
+  if (!file_exists($folder)) processOutput('The requested scan path no longer exists:  '.$displayFolder, 'error', 300, TRUE, TRUE, FALSE);
   else {
-    // / Walk a folder, or hand a single file straight to the checker.
-    if (is_dir($folder)) {
+    if (!is_dir($folder)) list($ScanComplete, $Infected, $FileCount, $Suspicious) = virusCheck($folder, $Defs, $DefData, $MemoryLimit, $ChunkSize, $DefsLongestSignature);
+    else {
       $DirCount++;
       $ScanComplete = TRUE;
-      processOutput('Scanning folder:  '.$folder, 'log', 0, TRUE, FALSE, FALSE);
-      $scanResult = @scandir($folder);
-      // / A folder we are not allowed to read is a warning, not a reason to stop scanning.
-      if (!is_array($scanResult)) processOutput('Cannot read the contents of a folder, it was skipped:  '.$folder, 'warning', 0, TRUE, FALSE, FALSE);
-      else {
-        $files = $scanResult;
-        foreach ($files as $file) {
-          if ($file === '' or $file === '.' or $file === '..') continue;
-          redeclare($entry, str_replace($SEP.$SEP, $SEP, $folder.$SEP.$file));
-          redeclare($entryIsLink, is_link($entry));
-          // / Skip a symbolic link unless the administrator asked for links to be followed.
-          if ($entryIsLink && !$FollowSymlinks) processOutput('Skipping a symbolic link:  '.$entry, 'log', 0, FALSE, FALSE, FALSE);
+      processOutput('Scanning folder:  '.$displayFolder, 'log', 0, TRUE, FALSE, FALSE);
+      $folderEntries = @scandir($folder);
+      // / A folder that cannot be read is skipped, & the rest of the scan goes on.
+      if (!is_array($folderEntries)) processOutput('Cannot read the contents of a folder, it was skipped:  '.$displayFolder, 'warning', 0, TRUE, TRUE, FALSE);
+      else foreach ($folderEntries as $entryName) if ($entryName !== '' && $entryName !== '.' && $entryName !== '..') {
+        redeclare($entryPath, str_replace($SEP.$SEP, $SEP, $folder.$SEP.$entryName));
+        if (is_link($entryPath) && !$FollowSymlinks) processOutput('Skipping a symbolic link:  '.printablePath($entryPath), 'log', 0, FALSE, FALSE, FALSE);
+        else {
+          if (!is_dir($entryPath)) {
+            list($checkComplete, $Infected, $FileCount, $Suspicious) = virusCheck($entryPath, $Defs, $DefData, $MemoryLimit, $ChunkSize, $DefsLongestSignature);
+            if (!$checkComplete) $ScanComplete = FALSE; }
           else {
-            if (!is_dir($entry)) {
-              list($checkComplete, $Infected, $FileCount, $Suspicious) = virusCheck($entry, $Defs, $DefData, $MemoryLimit, $ChunkSize, $DefsLongestSignature);
-              if (!$checkComplete) $ScanComplete = FALSE; }
-            else {
-              if ($Recursion) {
-                // / Refuse to descend any further once the configured depth has been reached.
-                if ($currentDepth >= $MaxScanDepth) processOutput('Reached the maximum scan depth, this folder was not opened:  '.$entry, 'warning', 0, TRUE, FALSE, FALSE);
-                else {
-                  list($childComplete, $DirCount, $FileCount, $Infected, $Suspicious) = fileScan($entry, $Defs, $DefData, $MemoryLimit, $ChunkSize, $Recursion, $DefsLongestSignature, $currentDepth + 1);
-                  if (!$childComplete) $ScanComplete = FALSE; } } } } } } }
-    else {
-      list($checkComplete, $Infected, $FileCount, $Suspicious) = virusCheck($folder, $Defs, $DefData, $MemoryLimit, $ChunkSize, $DefsLongestSignature);
-      $ScanComplete = $checkComplete; } }
+            if ($Recursion) {
+              if ($currentDepth >= $MaxScanDepth) processOutput('Reached the maximum scan depth, this folder was not opened:  '.printablePath($entryPath), 'warning', 0, TRUE, TRUE, FALSE);
+              else {
+                list($childComplete, $DirCount, $FileCount, $Infected, $Suspicious) = fileScan($entryPath, $Defs, $DefData, $MemoryLimit, $ChunkSize, $Recursion, $DefsLongestSignature, $currentDepth + 1);
+                if (!$childComplete) $ScanComplete = FALSE; } } } } } } }
   // / Manually clean up sensitive memory. Helps to keep track of variable assignments.
-  purgeSensitiveMemory($files, $file, $entry, $scanResult, $checkComplete, $childComplete, $entryIsLink, $folder, $DefData, $currentDepth);
+  purgeSensitiveMemory($folderEntries, $entryName, $entryPath, $checkComplete, $childComplete, $displayFolder, $folder, $DefData, $currentDepth);
   return array($ScanComplete, $DirCount, $FileCount, $Infected, $Suspicious); }
 // / -----------------------------------------------------------------------------------
 
@@ -3477,48 +3710,47 @@ function fileScan($folder, $Defs, $DefData, $MemoryLimit, $ChunkSize, $Recursion
 // / The main logic of the program.
 
 // / Verify the installation.
-list($InstallationVerified, $Version, $VerificationFault) = verifyInstallation();
+list($InstallationVerified, $Version, $RequiredConfigVersion, $VerificationFault) = verifyInstallation();
 if (!$InstallationVerified) {
   echo 'ERROR!!! ScanCore-1, Cannot verify the ScanCore installation!  '.$VerificationFault.PHP_EOL;
   exit(1); }
 
+// / Take the arguments the interpreter supplied, or none where it supplied none.
+$ArgumentList = (isset($argv) && is_array($argv)) ? $argv : array();
+
 // / Load the configuration file.
-list ($ConfigLoaded, $DefsExist, $ConfigFilePath, $VersionsMatch) = loadConfig($Version, isset($argv) ? $argv : array());
+list ($ConfigLoaded, $DefsExist, $ConfigFilePath, $VersionsMatch) = loadConfig($RequiredConfigVersion, $ArgumentList);
 if (!$ConfigLoaded) {
   echo 'ERROR!!! ScanCore-2, Cannot load the configuration file located at:  '.$ConfigFilePath.$EOL;
+  echo printableName($ConfigLoadFault).$EOL;
   exit(1); }
 if (!$VersionsMatch) {
   echo 'ERROR!!! ScanCore-4, Cannot verify the configuration file version located at:  '.$ConfigFilePath.$EOL;
+  echo 'The file reports '.((isset($ConfigVersion) && is_string($ConfigVersion) && $ConfigVersion !== '') ? printableName($ConfigVersion) : 'no version').' & this core accepts '.$RequiredConfigVersion.' or newer.'.$EOL;
   exit(1); }
 if (!$DefsExist) {
   echo 'ERROR!!! ScanCore-3, Cannot verify the definitions file located at:  '.$DefsFile.$EOL;
   exit(1); }
 
-// / Work out who should own new files before the first one gets created. Silently,
-// / because there is nowhere to log it until the report directory exists.
+// / Work out who owns anything that is created, before the first entry is written to the report.
+// / Nothing is said about it yet, because the command line may still name another owner.
 resolveOwnership(FALSE);
 
-// / Create required directories if they don't already exist.
-list($RequiredDirsExist) = createDirs($RequiredDirs);
-if (!$RequiredDirsExist) {
-  echo 'ERROR!!! ScanCore-5, Cannot create required directories!'.$EOL;
-  exit(1); }
-
-// / Report anything the configuration file got wrong, now that the report file exists.
+// / Report anything the configuration file got wrong.
 foreach ($ConfigFaults as $ConfigFault) processOutput($ConfigFault, 'warning', 0, TRUE, FALSE, FALSE);
 
 // / Process supplied command-line arguments.
-// / Example:  C:\Path-To-PHP-Binary.exe C:\Path-To-ScanCore.php C:\Path-To-Scan\ -m [integer] -c [integer] -v -d
-list($ArgsParsed, $PerformScan, $PathToScan, $MemoryLimit, $ChunkSize, $Debug, $Verbose, $Recursion, $ReportFile, $MaxLogSize, $PerformDefUpdate, $PerformAppUpdate) = parseArgs($argv);
+list($ArgsParsed, $PerformScan, $PathToScan, $MemoryLimit, $ChunkSize, $Debug, $Verbose, $Recursion, $ReportFile, $MaxLogSize, $PerformDefUpdate, $PerformAppUpdate) = parseArgs($ArgumentList);
 if (!$ArgsParsed) processOutput('Cannot verify supplied arguments!', 'error', 6, TRUE, TRUE, TRUE);
-else processOutput('Verified supplied arguments.', 'log', 0, TRUE, FALSE, FALSE);
+// / A request for the version or for help is answered on the console, & nothing about it is written to the report.
+$OperationRequested = ($PerformScan or $PerformDefUpdate or $PerformAppUpdate);
+processOutput('Verified supplied arguments.', 'log', 0, $OperationRequested, FALSE, FALSE);
 
-// / Resolve ownership again, now the command line overrides are known, & say what it is.
-resolveOwnership(TRUE);
+// / Work out the owner again, now that the command line has been read, & say who it is.
+resolveOwnership($OperationRequested);
 
-// / Give the interpreter the memory budget the administrator asked us to work within.
-// / A file smaller than this budget is still read in chunks, so this is a ceiling only.
-if (!@ini_set('memory_limit', strval($MemoryLimit))) processOutput('Cannot apply the configured MemoryLimit to the interpreter.', 'warning', 0, TRUE, FALSE, FALSE);
+// / Hand the interpreter the memory limit that the scan was sized to work within.
+if (@ini_set('memory_limit', strval($MemoryLimit)) === FALSE) processOutput('Cannot apply the configured MemoryLimit to the interpreter.', 'warning', 0, TRUE, FALSE, FALSE);
 
 // / Perform a definition update, when required.
 if ($PerformDefUpdate) {
@@ -3534,32 +3766,29 @@ if ($PerformAppUpdate) {
 
 // / Perform scanning operations, when required.
 if ($PerformScan) {
-  // / Load the virus definitions into memory & hash the file to avoid self-detection.
+  // / Load the virus definitions.
   list($DefsLoaded, $Defs, $DefData, $DefsLongestSignature) = loadDefs($DefsFile);
   if (!$DefsLoaded) processOutput('Cannot load definitions!', 'error', 9, TRUE, TRUE, TRUE);
   else processOutput('Loaded definitions.', 'log', 0, TRUE, FALSE, FALSE);
 
-  // / Load the classifier definitions, which describe handlers rather than threats.
-  // / Classification is optional, so a missing file disables it rather than stopping.
+  // / Load the classifier definitions, which also hold the embedded code signatures that image inspection uses.
+  // / A scan goes ahead without them, with classification switched off.
   $ClassifiersLoaded = FALSE;
   $Classifiers = array('types' => array(), 'languages' => array(), 'handlers' => array(), 'magic' => array(), 'embeds' => array());
   $ClassifierLongestToken = 0;
-  // / The same file carries the embedded code signatures that image inspection uses.
   if ($ClassifyContent or $InspectImages) list($ClassifiersLoaded, $Classifiers, $ClassifierLongestToken) = loadClassifiers($ClassifierFile);
   if ($ClassifyContent && !$ClassifiersLoaded) processOutput('Content classification is disabled because no classifier definitions could be loaded.', 'warning', 0, TRUE, FALSE, FALSE);
 
-  // / Resolve the files the scanner must never inspect, so the walker can recognize them.
+  // / Resolve the definitions file & the report file, which are never scanned.
   $DefsRealPath = realpath($DefsFile);
   $ReportRealPath = realpath($ReportFile);
+  $DefsFileSize = intval(@filesize($DefsFile));
 
   // / Start the scanner!
   list($ScanComplete, $DirCount, $FileCount, $Infected, $Suspicious) = fileScan($PathToScan, $Defs, $DefData, $MemoryLimit, $ChunkSize, $Recursion, $DefsLongestSignature, 0);
-  if (!$ScanComplete) processOutput('Cannot not complete requested scan!', 'error', 10, TRUE, TRUE, TRUE);
+  if (!$ScanComplete) processOutput('Cannot complete the requested scan!', 'error', 10, TRUE, TRUE, TRUE);
   else {
-    // / One finding per line, & each line is one complete sentence.
-    // / The order runs from what was looked at, through what was merely noticed, to the
-    // / verdict. The infected count is last because it is the answer, & an answer that
-    // / opens the summary is read before the reader knows what was scanned.
+    // / The summary is one sentence to a line, & the infected count is the last line.
     processOutput('Scanned '.countWithNoun($FileCount, 'file', 'files').' in '.countWithNoun($DirCount, 'folder', 'folders').'.', 'log', 0, TRUE, TRUE, FALSE);
     if ($ClassifyContent && $ClassifiersLoaded) {
       processOutput('Found '.countWithNoun($HandlerFileCount, 'file', 'files').' that may contain file or URL handlers.', 'log', 0, TRUE, TRUE, FALSE);

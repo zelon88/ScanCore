@@ -1,4 +1,62 @@
-ScanCore CHANGELOG
+-----------------------------------------------------------------------------------
+COPYRIGHT INFORMATION ...
+ScanCore, Copyright on 3/31/2024 by Justin Grimes, www.github.com/zelon88
+
+LICENSE INFORMATION ...
+This project is protected by the GNU GPLv3 Open-Source license.
+BSD or MIT licensing is available. Reach out to @zelon88 for more information.
+https://www.gnu.org/licenses/gpl-3.0.html
+
+APPLICATION INFORMATION ...
+This application is designed to scan files & folders for viruses.
+
+FILE INFORMATION ...
+v2.0.0.
+This file contains a list of itemized changes made in each iteration of the application.
+
+HARDWARE REQUIREMENTS ...
+This application requires at least a Raspberry Pi Model B+ or greater.
+This application will run on just about any x86 or x64 computer.
+
+DEPENDENCY REQUIREMENTS ...
+This application requires PHP 8.0 or later, run from a command line on Linux or Windows.
+The zlib extension reads compressed container members & png chunks, which are reported as incomplete without it.
+An update uses Git, or downloads each file with PHP, or with cURL where PHP may not open a URL. None of them is needed to scan.
+The posix extension hands new files to the owner of the installation when ScanCore is run as root.
+
+<3 Open-Source
+-----------------------------------------------------------------------------------
+
+
+--------------------
+COMMIT 11/27/2026
+v2.0.0 - Fix what a full review found, hold the output contract still, rebuild the documents & the packaging.
+
+-v2.0.0.
+-Fix a zip64 size too large for an integer ending the scan. Fix one with its top bit set passing every limit.
+-Fix a hash definition of the wrong length putting the packed index out of step, so a known sample read as clean. The index format is SCIDX2 & rebuilds once.
+-Fix -mds & $MinimumDataSignatureLength, which did nothing since v1.8.
+-Fix confidence=High reading as medium. Fix a trailing kind=, name= or value= rewriting its definition. Only confidence, scope & src are read.
+-Fix a host, a url or a handler read from its middle, or short of its end, where two chunks join. Fix a host or a url across a join being missed.
+-Fix host matching holding many times a chunk in memory. Fix nested archives exhausting a small memory limit. The read budgets are fitted to the memory limit.
+-Fix a path longer than 255 bytes being shortened in its finding line. Fix folder names reaching the report unescaped.
+-Fix a copy of the definitions file drawing lines the summary did not count. Fix a tar long name of a folder reaching the next file. Fix a cut short zip member reported as over budget.
+-Fix an update ending in an uncaught error where commands are disabled. Fix the raw update writing outside its temporary folder before refusing a name. An undone update removes the files it brought.
+-Fix an update never replacing index.html. An update by git that produces nothing falls back to raw.
+-Fix a png chunk with an impossible name reported as running past the end of the file. Reword the reason for an archive that lists more entries than its budget.
+-A file that cannot be opened, read in full or inspected draws an Incomplete: line. Add error 640. One fault no longer ends a scan.
+-The report file is settled before anything is logged. The report folder is made on first write. Retire error 5.
+-The -version & -help switches write nothing to the report. Document -logfile & -lf.
+-A folder that cannot be read, or that sits past the depth limit, is said on the console as well as in the report.
+-A configuration file that does not parse stops with error 2 & what the interpreter said. Remove a warning that could never be raised.
+-Add $RequiredConfigVersion. A v1.9 configuration file is accepted. The configuration file is regrouped, no entry changed, & refuses a web request with error 11.
+-The default definition subscription is Virus. The transport type no longer claims .tsv.
+-Split virusCheck() into planClassification(), scanFileContent() & inspectFileStructure(). Comments are one sentence per line.
+-Add Documentation/Build/scancore-test-cli.php & scancore-check-cli.php.
+-Add ABOUT_COMMAND_LINE_ARGUMENTS, ABOUT_REPORTS, ABOUT_SCANNING, ABOUT_QUALITY_CONTROL, SECURITY.md & SECURITY.txt. Rewrite README, ERROR_DESCRIPTIONS & DEVELOPMENT_NOTES.
+-Add the logos, .gitignore & .gitattributes. Every folder has an index.html.
+-Restore the v1.2 to v1.5 entries of this file, which were dropped in v1.8.
+
 
 v1.9
 --------------------------------------------------------------------------------
@@ -637,3 +695,63 @@ Configuration
 - Corrected the $ApplicationUpdateDomain and $DefinitionUpdateDomain comments,
   which asked for a scheme that the socket test cannot accept.
 - $ConfigVersion raised to v1.6.
+
+
+--------------------
+COMMIT 3/31/2024
+v1.5 - Finish Application Update logic. Now the app is fully self-updating.
+
+-v1.5.
+-Add additional text to index files.
+  -"This is a command line application! Please open a terminal, navigate to this directory, and submit commands to ScanCore.php!"
+-Fix potential infinite loop bug in chunking.
+-Improve optimization by reducing the amount of exposed logic, especially in scanning logic.
+-Fix indentation of code blocks.
+
+--------------------
+COMMIT 3/29/2024
+v1.4 - Finish Application Update logic. Now the app is fully self-updating.
+
+-v1.4.
+-Finish application update logic.
+-Supports url_fopen, cURL, or git update methods.
+  -Represented in config as raw or git.
+-Config files are backed up prior to application updates.
+  -These must remain .php files. If ScanCore is installed to a hosted location, they will not be downloadable.
+
+--------------------
+COMMIT 3/28/2024
+v1.3 - Add -defsfile, -df argument. Reorder logic & functions. Clean up output. Improve help, version output.
+
+-v1.3 - Add -defsfile, -df argument. Reorder logic & functions. Clean up output. Improve help, version output.
+  -Add -defsfile & -df argument for specifying a definition file by command line.
+  -Now ScanCore is completely modular. It can be run against any defs file and any config file, so automating tasks is easy & granular.
+  -Add config file last modified, which core file, and which defs file to version output.
+  -Add new commands to help output.
+  -Will update the docs with proper error descriptions and instructions once the error numbers stop chaning.
+
+
+--------------------
+COMMIT 3/26/2024
+v1.2 - Add several def update methods, so even with no deps they work.
+
+-v1.2.
+  -Add 'raw' and 'git' update methods. So if you can't get git (hehe) then you can still perform updates.
+  -Use globals $EOL, $SEP for PHP_EOL and DIRECTORY_SEPARATOR, as intended.
+  -Add -version argument for displaying useful info.
+    -Info like the source for def & app updates, the original repo, subscribed defs, version, last update, ect...
+  -Added a plug to the LICENSE INFORMATION section of the header text.
+    -// / BSD or MIT licensing is available. Reach out to @zelon88 for more information.
+    -Support your favorite developer by buying a trophy license for your favorite open-source software.
+    -Imrove comments / formatting in ScanCore_Config.php. Add default values, labels, better descriptions for everything.
+    -Add -help, -h and -version, -ver arguments for showing version & help, respectively.
+    -Add -configfile, -cf argument for selecting which configuration file to use.
+      -Now one scanner can rule them all!
+      -Instead of installing multiple scanners to scan different subscriptions, just have different config files.
+    -Revise output. Make more consistent, easier to read.
+    -Remove unused $LogFile and $LogDir references from core.
+    -Remove unused $LogFile and $LogDir references from config.
+    -ReportsDir is now the only location for logs. Logs & reports are officially the same thing.
+    -The -logfile & -lf arguments are now undocumented aliases of the -reportfile and -rf arguments.
+    -I plan on removing -logfile & -lf arguments in the future.
+    -What will probably happen is I'll forget I said that and wind up re-documenting these undocumented aliases in the future.
